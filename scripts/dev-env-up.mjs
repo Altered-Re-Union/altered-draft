@@ -61,7 +61,9 @@ export async function ensureDevEnv(opts = {}) {
     writePid = (file, pid) => writeFileSync(file, `${pid}\n`), log = console.log,
     aspire = findAspire(), dir, keycloakUrl, decksApiUrl, logFile, pidFile, timeoutMs, pollMs,
   } = { ...DEFAULTS, ...opts }
-  const ready = async () => (await answers(f, `${keycloakUrl}/realms/players`)) && (await answers(f, `${decksApiUrl}/api/docs.json`))
+  // Decks API: the old PHP decks-api serves /api/docs.json, DeckApi (C#) /healthz.
+  const decksReady = async () => (await answers(f, `${decksApiUrl}/api/docs.json`)) || (await answers(f, `${decksApiUrl}/healthz`))
+  const ready = async () => (await answers(f, `${keycloakUrl}/realms/players`)) && (await decksReady())
 
   if (await ready()) {
     log(`→ dev environment already up: Keycloak ${keycloakUrl}, decks-api ${decksApiUrl}`)
