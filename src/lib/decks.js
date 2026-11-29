@@ -50,14 +50,16 @@ export async function getDeck(id) {
 
 // Create one deck. Returns the API payload ({ id, ... }). Defaults to the API's
 // permissive `sandbox` format (valid enum: standard|nuc|singleton|singleton_nuc|sandbox)
-// so drafted/opened cards aren't rejected for collection/legality.
-export async function createDeck({ name, deckCards, isDraft = false, format = 'sandbox', isPublic = false }) {
+// so drafted/opened cards aren't rejected for collection/legality. `isDraft` (archived on
+// DeckApi: hidden from BGA's deck lists) is only sent when the caller decides it; left out,
+// the decks API applies its own default (DeckApi always archives sealed decks).
+export async function createDeck({ name, deckCards, isDraft, format = 'sandbox', isPublic = false }) {
   if (!deckCards?.length) throw new Error('Nothing to save. The card list is empty.')
   const res = await fetch('/api/decks', {
     method: 'POST',
     headers: { ...(await authHeaders()), 'Content-Type': 'application/json' },
     // name max length is 150 per the API schema; trim to stay within it.
-    body: JSON.stringify({ name: String(name ?? '').slice(0, 150), format, isPublic, isDraft, deckCards }),
+    body: JSON.stringify({ name: String(name ?? '').slice(0, 150), format, isPublic, ...(isDraft !== undefined ? { isDraft } : {}), deckCards }),
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {

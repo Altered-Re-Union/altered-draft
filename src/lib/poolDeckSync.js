@@ -4,18 +4,19 @@
 //
 // Order matters for a NEW deck: the decks API validates a sealed deck as soon as it is
 // saved, by asking altered-draft for the pool linked to that deck id — a link that only
-// exists once syncPoolDeck has run. On altered-core-decks-api (old), validating a non-draft
-// before the link existed stored the deck as illegal and cached the failure for 30 s. So a
-// new deck is created as a DRAFT, linked, and only then flipped off draft (the decks API
-// re-validates on that PATCH, with the link in place) — the same sequence as the backend's
-// ensureDeck (api/_lib/tournamentPool.js). On DeckApi, isDraft means "archived" (hidden in
-// BGA): the summary always carries isDraft false, so the deck is never left archived.
+// exists once syncPoolDeck has run. So a new deck is created, linked, and then saved once
+// more: the decks API re-validates on that save, with the link in place. The same
+// sequence as the backend's ensureDeck (api/_lib/tournamentPool.js).
+//
+// isDraft is never sent: DeckApi owns it (sealed decks are always archived there, i.e.
+// hidden from BGA's own deck lists — BGA gets sealed decks from altered-draft instead),
+// and legality is computed by the decks API, not signalled through isDraft.
 
 /**
  * @param {object} p
  * @param {string} p.poolId
  * @param {string|null} p.deckId - the deck currently linked to the pool, if any
- * @param {{ name, deckCards, isDraft, format }} p.summary - isDraft false: a pool deck is never archived
+ * @param {{ name, deckCards, format }} p.summary
  * @param {string|null} p.heroRef
  * @param {string|null} p.faction
  * @param {number} p.cardQuantity
@@ -36,17 +37,15 @@ export async function syncDeckToPool({ poolId, deckId, summary, heroRef, faction
     }
   }
 
-  const created = await createDeck({ ...summary, isDraft: true })
+  const created = await createDeck(summary)
   const pool = await link(created.id)
-  if (!summary.isDraft) {
-    // The deck is created and linked: losing that would make the next sync create ANOTHER
-    // deck. If the flip fails, keep the link — the deck stays a draft, and the next sync
-    // (an update with isDraft false) flips it.
-    try {
-      await updateDeck(created.id, { isDraft: false })
-    } catch (e) {
-      console.warn(`syncDeckToPool: could not flip deck ${created.id} off draft: ${e?.message}`)
-    }
+  // The deck is created and linked: losing that would make the next sync create ANOTHER
+  // deck. If this re-validating save fails, keep the link — the next sync saves it again
+  // (and DeckApi also re-checks an illegal sealed deck when BGA loads it).
+  try {
+    await updateDeck(created.id, { name: summary.name })
+  } catch (e) {
+    console.warn(`syncDeckToPool: could not re-save deck ${created.id} after linking it: ${e?.message}`)
   }
   return pool
 }
