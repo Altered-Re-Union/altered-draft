@@ -1,4 +1,4 @@
-# Local dev stack: the Re:Union dev environment (Keycloak + decks-api, from the sibling
+# Local dev stack: the Re:Union dev environment (Keycloak + DeckApi, from the sibling
 # ../altered-dev-environment repo) + Postgres (Docker) + schema migrations + the dev test
 # accounts + API (Express) + Vite (HMR). Realtime is not part of the local stack — live
 # multiplayer updates won't arrive.
@@ -65,7 +65,7 @@ ENV_DEFAULTS := \
 	DATABASE_URL=$(LOCAL_DB_URL) \
 	KEYCLOAK_ISSUER=http://auth.altered.local.gd:18080/realms/players \
 	KEYCLOAK_CLIENT_SECRET=dev-altered-draft-secret \
-	DECKS_API_URL=http://localhost:8001
+	DECKS_API_URL=http://localhost:8006
 
 .PHONY: dev down dev-summary dev-env dev-env-down check-node install env keycloak-client keycloak-users db-up db-migrate db-freeze-pools db-replace-banned-cards db-down db-reset db-shell api web test e2e e2e-ui e2e-down
 
@@ -90,7 +90,7 @@ down: dev-env-down
 	@$(COMPOSE) down
 	@echo "→ local stack down (Postgres data kept: make db-reset wipes it)"
 
-# Starts ../altered-dev-environment (Keycloak + decks-api) unless it already answers, and
+# Starts ../altered-dev-environment (Keycloak + DeckApi) unless it already answers, and
 # waits for it; detached, so Ctrl+C on make dev leaves it running (see the script).
 dev-env: check-node env
 	@$(NODE) --env-file=.env scripts/dev-env-up.mjs
