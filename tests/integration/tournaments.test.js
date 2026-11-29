@@ -1009,8 +1009,9 @@ describe('mono-faction tournaments', () => {
     try {
       const res = await call(bgaDecklist, { query: { tournamentId: '747474', tournamentName: 'x', gameId: 'g1' } })
       expect(res.statusCode).toBe(200)
-      // Invalid → "Invalid " prefix only; a pool deck is never archived (isDraft forced false).
-      expect(patches).toEqual([{ format: 'sealed', isDraft: false, name: 'Invalid Stray cup' }])
+      // Invalid → "Invalid " prefix only. isDraft is left alone: DeckApi owns it (sealed
+      // decks are always archived there), so it is never part of the reconciling PATCH.
+      expect(patches).toEqual([{ format: 'sealed', name: 'Invalid Stray cup' }])
       const row = (await query('SELECT deck_name FROM sealed_pools WHERE id = $1', [pool.id])).rows[0]
       expect(row.deck_name).toBe('Invalid Stray cup')
     } finally {
