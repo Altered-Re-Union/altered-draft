@@ -28,6 +28,16 @@ const run = (f, extra = {}) => ensureDevEnv({
   timeoutMs: 1000, pollMs: 0, ...extra,
 })
 
+describe('ensureDevEnv with DeckApi', () => {
+  it('counts DeckApi (/healthz, no /api/docs.json) as an up decks API', async () => {
+    const spawned = []
+    const fetch = async url => ({ ok: url === `${KC}/realms/players` || url === `${DECKS}/healthz` })
+    const result = await run({ fetch, spawn: (...a) => { spawned.push(a); return { pid: 1, unref() {} } }, exists: () => true, log: () => {} })
+    expect(result).toBe('already-up')
+    expect(spawned).toEqual([])
+  })
+})
+
 describe('dashboardUrl', () => {
   it('finds the tokened dashboard link in the AppHost log, OSC-8 hyperlink escapes included', () => {
     const log = 'Tableau de bord:  \u001b]8;id=1;https://localhost:17272/login?t=ad45d37a779a\u001b\\https://localhost:17272/login?t=ad45d37a779a\u001b]8;;\u001b\\\n'

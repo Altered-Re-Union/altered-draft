@@ -1,4 +1,4 @@
-// Starts the sibling altered-dev-environment (Keycloak + decks-api, .NET Aspire) when it
+// Starts the sibling altered-dev-environment (Keycloak + DeckApi, .NET Aspire) when it
 // isn't answering yet, and waits until both services do. Run by `make dev` / `make dev-env`.
 // The AppHost (`aspire run`, what the sibling repo's ./run.sh ends with) is spawned detached,
 // in its own process group, so Ctrl+C on `make dev` only stops the API and Vite and the dev
@@ -37,7 +37,7 @@ export function dashboardUrl(logText) {
 export const DEFAULTS = {
   dir: path.resolve(process.env.DEV_ENV_DIR || '../altered-dev-environment'),
   keycloakUrl: (process.env.KEYCLOAK_ISSUER || 'http://auth.altered.local.gd:18080/realms/players').replace(/\/realms\/.*$/, ''),
-  decksApiUrl: process.env.DECKS_API_URL || 'http://localhost:8001',
+  decksApiUrl: process.env.DECKS_API_URL || 'http://localhost:8006',
   logFile: process.env.DEV_ENV_LOG || '/tmp/altered-dev-environment.log',
   pidFile: process.env.DEV_ENV_PID || '/tmp/altered-dev-environment.pid',
   // The first run builds the auth + decks images: minutes, not seconds.
@@ -61,7 +61,9 @@ export async function ensureDevEnv(opts = {}) {
     writePid = (file, pid) => writeFileSync(file, `${pid}\n`), log = console.log,
     aspire = findAspire(), dir, keycloakUrl, decksApiUrl, logFile, pidFile, timeoutMs, pollMs,
   } = { ...DEFAULTS, ...opts }
-  const ready = async () => (await answers(f, `${keycloakUrl}/realms/players`)) && (await answers(f, `${decksApiUrl}/api/docs.json`))
+  // Decks API: the old PHP decks-api serves /api/docs.json, DeckApi (C#) /healthz.
+  const decksReady = async () => (await answers(f, `${decksApiUrl}/api/docs.json`)) || (await answers(f, `${decksApiUrl}/healthz`))
+  const ready = async () => (await answers(f, `${keycloakUrl}/realms/players`)) && (await decksReady())
 
   if (await ready()) {
     log(`→ dev environment already up: Keycloak ${keycloakUrl}, decks-api ${decksApiUrl}`)
