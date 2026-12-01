@@ -122,11 +122,10 @@ async function patchDeck(deckId, bearerToken, body) {
  *  - `format` is forced back to `'sealed'` whenever it's anything else.
  *  - the deck's actual legality (>=30 cards, <=3 factions, <=1 hero) drives the "Invalid "
  *    name prefix (added/stripped to match), regardless of whatever name it walked in with.
- *  - `isDraft` is forced back to `false`. On DeckApi (the decks API replacing
- *    altered-core-decks-api) `isDraft` means ARCHIVED: hidden in BGA, so a pool deck must
- *    never be one. DeckApi validates every deck, draft or not, so validity no longer goes
- *    through `isDraft` (it did on the old API, which skipped validation for drafts): this
- *    also clears the `isDraft: true` the old convention left on invalid decks.
+ *  - `isDraft` is left alone: DeckApi owns it (sealed decks are always archived there, i.e.
+ *    hidden from BGA's own deck lists — BGA gets sealed decks from altered-draft) and
+ *    re-archived any `isDraft: false` we sent, so forcing it only made every BGA listing
+ *    write, re-validate and re-sync the deck for nothing.
  *  - the base name itself is always re-derived from the pool (see baseDeckName below), not
  *    trusted from the deck, so a prep pool getting bound to a real tournament renames its
  *    already-minted deck too.
@@ -160,7 +159,6 @@ async function deckStillExists(poolRow, bearerToken) {
 
   const patch = {}
   if (deck.format !== 'sealed') patch.format = 'sealed'
-  if (deck.isDraft) patch.isDraft = false
   if (deck.name !== desiredName) patch.name = desiredName
   if (!Object.keys(patch).length) return poolRow
 
@@ -212,19 +210,16 @@ export async function ensureDeck(sub, poolRow, bearerToken) {
   const faction = heroRef ? (cardMap[heroRef]?.faction ?? null) : null
   const name = `${RANDOM_PREFIX}${baseDeckName(poolRow)}`
 
-  // Create as a DRAFT first, link, then flip (works with both decks APIs). The decks API
-  // validates pool membership by calling BACK into altered-draft's own
-  // /api/tournament-pool-by-deck — for a brand-new deck id, that link doesn't exist on our
-  // side yet (we only write it below, via updateDeckSummary).
-  //  - altered-core-decks-api (old) only validates non-drafts and CACHES a failure for 30s
-  //    per deck id: isDraft:true skips that first, doomed validation.
-  //  - DeckApi validates drafts too, but does not cache "no pool linked" (404), so the flip
-  //    below re-validates with the link in place. isDraft:true only means "archived" there
-  //    for the few milliseconds before the flip.
+  // Create, link, then save once more (works with both decks APIs). The decks API validates
+  // pool membership by calling BACK into altered-draft's own /api/tournament-pool-by-deck —
+  // for a brand-new deck id, that link doesn't exist on our side yet (we only write it
+  // below, via updateDeckSummary), so the first validation fails. The save after the link
+  // re-validates with the link in place (DeckApi does not cache "no pool linked"). isDraft
+  // is not sent: DeckApi owns it (sealed decks are always archived there).
   const res = await fetch(DECKS_API, {
     method: 'POST',
     headers: { Authorization: `Bearer ${bearerToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, format: 'sealed', isDraft: true, isPublic: false, deckCards: toDeckCards(refs) }),
+    body: JSON.stringify({ name, format: 'sealed', isPublic: false, deckCards: toDeckCards(refs) }),
   })
   if (!res.ok) throw new Error(`Could not save the random deck (HTTP ${res.status}).`)
   const created = await res.json()
@@ -237,17 +232,12 @@ export async function ensureDeck(sub, poolRow, bearerToken) {
     cardQuantity: refs.length,
   })
 
-  // Now that the pool<->deck link exists on our side, flip it off draft — the decks API
+  // Now that the pool<->deck link exists on our side, save it again: the decks API
   // re-validates on this PATCH, and this time the pool-membership lookup succeeds.
-  const patchRes = await fetch(`${DECKS_API}/${encodeURIComponent(created.id)}`, {
-    method: 'PATCH',
-    // decks-api's api_platform.yaml restricts PATCH to application/merge-patch+json
-    // (patch_formats) — application/json here gets rejected outright.
-    headers: { Authorization: `Bearer ${bearerToken}`, Accept: 'application/json', 'Content-Type': 'application/merge-patch+json' },
-    body: JSON.stringify({ isDraft: false }),
-  })
-  if (!patchRes.ok) {
-    console.log(`ensureDeck: could not flip deck ${created.id} off draft (HTTP ${patchRes.status})`)
+  try {
+    await patchDeck(created.id, bearerToken, { name })
+  } catch (e) {
+    console.log(`ensureDeck: could not re-save deck ${created.id} after linking it: ${e?.message}`)
   }
 
   return updated

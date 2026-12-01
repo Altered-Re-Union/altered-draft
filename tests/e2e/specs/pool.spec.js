@@ -85,7 +85,9 @@ test('a random deck is saved on decks-api', { tag: ['@d-deck'] }, async ({ openA
   await expect(page.getByText(t('tournaments.yourDeck', { name: 'Test cup', n: 30 }))).toBeVisible()
   const decks = await fakes.decks('alice')
   expect(decks).toHaveLength(1)
-  expect(decks[0]).toMatchObject({ format: 'sealed', isDraft: false })
+  // isDraft is not asserted: altered-draft never sends it, the decks API decides (DeckApi
+  // always archives sealed decks).
+  expect(decks[0]).toMatchObject({ format: 'sealed' })
   expect(decks[0].deckCards.reduce((n, c) => n + c.quantity, 0)).toBeGreaterThanOrEqual(30)
 })
 

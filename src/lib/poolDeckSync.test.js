@@ -18,52 +18,55 @@ function fakes({ updateFails = null } = {}) {
   }
 }
 
-const summary = (isDraft) => ({ name: 'Cup', deckCards: [{ cardReference: 'X', quantity: 30 }], isDraft, format: 'sealed' })
+const summary = { name: 'Cup', deckCards: [{ cardReference: 'X', quantity: 30 }], format: 'sealed' }
 const extra = { heroRef: 'H', faction: 'AX', cardQuantity: 30 }
 
 describe('syncDeckToPool', () => {
-  it('creates a deck that is already valid as a DRAFT, links it, and only then flips it off draft', async () => {
+  it('creates a new deck, links it, and only then saves it again so the decks API re-validates with the link', async () => {
     const { calls, deps } = fakes()
-    const pool = await syncDeckToPool({ poolId: 'p1', deckId: null, summary: summary(false), ...extra }, deps)
+    const pool = await syncDeckToPool({ poolId: 'p1', deckId: null, summary, ...extra }, deps)
     expect(calls).toEqual([
-      ['create', { ...summary(false), isDraft: true }],
+      ['create', summary],
       ['link', 'p1', 'new-deck'],
-      ['update', 'new-deck', { isDraft: false }],
+      ['update', 'new-deck', { name: 'Cup' }],
     ])
     expect(pool.deck.id).toBe('new-deck')
   })
 
-  it('leaves an invalid new deck as a draft (no flip)', async () => {
+  it('never sends isDraft (DeckApi owns it: sealed decks are always archived there)', async () => {
     const { calls, deps } = fakes()
-    await syncDeckToPool({ poolId: 'p1', deckId: null, summary: summary(true), ...extra }, deps)
-    expect(calls.map(c => c[0])).toEqual(['create', 'link'])
+    await syncDeckToPool({ poolId: 'p1', deckId: null, summary, ...extra }, deps)
+    await syncDeckToPool({ poolId: 'p1', deckId: 'd1', summary, ...extra }, deps)
+    for (const call of calls) {
+      const body = call[0] === 'create' ? call[1] : call[0] === 'update' ? call[2] : {}
+      expect(body).not.toHaveProperty('isDraft')
+    }
   })
 
   it('updates an existing linked deck in place (the link already exists, validation can run)', async () => {
     const { calls, deps } = fakes()
-    await syncDeckToPool({ poolId: 'p1', deckId: 'd1', summary: summary(false), ...extra }, deps)
-    expect(calls).toEqual([['update', 'd1', summary(false)], ['link', 'p1', 'd1']])
+    await syncDeckToPool({ poolId: 'p1', deckId: 'd1', summary, ...extra }, deps)
+    expect(calls).toEqual([['update', 'd1', summary], ['link', 'p1', 'd1']])
   })
 
-  it('recreates a deck deleted on decks-api with the same draft-link-flip sequence', async () => {
+  it('recreates a deck deleted on decks-api with the same create-link-save sequence', async () => {
     const { calls, deps } = fakes({ updateFails: 404 })
-    await syncDeckToPool({ poolId: 'p1', deckId: 'gone', summary: summary(false), ...extra }, deps)
+    await syncDeckToPool({ poolId: 'p1', deckId: 'gone', summary, ...extra }, deps)
     expect(calls.map(c => c[0])).toEqual(['update', 'create', 'link', 'update'])
-    expect(calls[1][1].isDraft).toBe(true)
-    expect(calls[3]).toEqual(['update', 'new-deck', { isDraft: false }])
+    expect(calls[3]).toEqual(['update', 'new-deck', { name: 'Cup' }])
   })
 
   it('rethrows a non-404 update failure', async () => {
     const { deps } = fakes({ updateFails: 500 })
-    await expect(syncDeckToPool({ poolId: 'p1', deckId: 'd1', summary: summary(false), ...extra }, deps)).rejects.toThrow('gone')
+    await expect(syncDeckToPool({ poolId: 'p1', deckId: 'd1', summary, ...extra }, deps)).rejects.toThrow('gone')
   })
 })
 
-describe('syncDeckToPool when the final flip fails', () => {
-  it('still returns the linked pool (the deck stays a draft; the next sync re-sends isDraft false)', async () => {
+describe('syncDeckToPool when the save after linking fails', () => {
+  it('still returns the linked pool (the next sync saves the deck again)', async () => {
     const { calls, deps } = fakes()
-    deps.updateDeck = async (id, body) => { calls.push(['update', id, body]); if (body.isDraft === false && !body.deckCards) throw new Error('decks-api down') ; return { id } }
-    const pool = await syncDeckToPool({ poolId: 'p1', deckId: null, summary: summary(false), ...extra }, deps)
+    deps.updateDeck = async (id, body) => { calls.push(['update', id, body]); if (!body.deckCards) throw new Error('decks-api down'); return { id } }
+    const pool = await syncDeckToPool({ poolId: 'p1', deckId: null, summary, ...extra }, deps)
     expect(pool.deck.id).toBe('new-deck')
     expect(calls.map(c => c[0])).toEqual(['create', 'link', 'update'])
   })

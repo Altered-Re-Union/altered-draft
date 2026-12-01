@@ -185,12 +185,11 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
       const summary = {
         name: `${namePrefix}${baseName}`,
         deckCards,
-        // Never archived (isDraft = hidden in BGA on DeckApi): validity is in the name, and
-        // the decks API computes legality itself. Also clears the old `isDraft: !valid`.
-        isDraft: false,
+        // No isDraft: DeckApi owns it (sealed decks are always archived there). Validity is
+        // in the name, and the decks API computes legality itself.
         format: 'sealed',
       }
-      // New decks: draft → link → flip (see poolDeckSync.js for why the order matters).
+      // New decks: create → link → save again (see poolDeckSync.js for why the order matters).
       const updatedPool = await syncDeckToPool({
         poolId: currentPool.id,
         deckId: currentPool.deck?.id ?? null,
