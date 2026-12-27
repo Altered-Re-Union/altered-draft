@@ -242,13 +242,21 @@ export async function bindTournamentId(sub, tournamentId, tournamentName) {
 
   const pending = await getOrCreatePreparationPool(sub, { createdBy: 'bga' })
 
-  const { rows } = await query(
-    `UPDATE sealed_pools SET tournament_id = $2, tournament_name = $3, bound_at = now()
-     WHERE id = $1 AND tournament_id IS NULL
-     RETURNING *`,
-    [pending.id, tournamentId, tournamentName ?? null],
-  )
-  if (rows[0]) return rows[0]
+  // null when a concurrent request bound the pending pool between its insert and its read.
+  if (pending) {
+    try {
+      const { rows } = await query(
+        `UPDATE sealed_pools SET tournament_id = $2, tournament_name = $3, bound_at = now()
+         WHERE id = $1 AND tournament_id IS NULL
+         RETURNING *`,
+        [pending.id, tournamentId, tournamentName ?? null],
+      )
+      if (rows[0]) return rows[0]
+    } catch (e) {
+      // That request bound its own pool; ours is a new pending one, kept for the next tournament.
+      if (e.code !== '23505') throw e
+    }
+  }
 
   // Lost the bind race to a concurrent request for the same tournament — return its result.
   const retry = await query(
@@ -313,6 +321,21 @@ export async function getPoolByDeckId(sub, deckId) {
   const { rows } = await query(
     'SELECT * FROM sealed_pools WHERE sub = $1 AND deck_id = $2 ORDER BY bound_at DESC NULLS LAST, created_at DESC LIMIT 1',
     [sub, deckId],
+  )
+  return rows[0] ?? null
+}
+
+/**
+ * Links the random deck minted for a pool, unless the pool got another deck since `previousDeckId`
+ * was read (the player saved theirs, or a concurrent BGA call minted one): null then.
+ */
+export async function linkMintedDeck(poolId, previousDeckId, { deckId, name, heroRef, faction, cardQuantity }) {
+  const { rows } = await query(
+    `UPDATE sealed_pools
+     SET deck_id = $2, deck_name = $3, deck_hero_ref = $4, deck_faction = $5, deck_card_quantity = $6
+     WHERE id = $1 AND deck_id IS NOT DISTINCT FROM $7
+     RETURNING *`,
+    [poolId, deckId, name, heroRef, faction, cardQuantity, previousDeckId ?? null],
   )
   return rows[0] ?? null
 }

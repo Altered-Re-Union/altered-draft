@@ -986,6 +986,44 @@ describe('PR #20 review fixes', () => {
       expect(res.statusCode).toBe(502)
     })
 
+    it('two first calls at once both answer the deck the pool ends up linked to', async () => {
+      decksApi(() => answer(503))
+      await call(bgaDecklist, { query: LIST }) // only binds the pool
+      let n = 0
+      let release
+      const bothPosted = new Promise(resolve => { release = resolve })
+      decksApi(async method => {
+        if (method !== 'POST') return answer(200)
+        const id = `deck-${++n}`
+        if (n === 2) release()
+        await bothPosted
+        return answer(201, { id })
+      })
+      const answers = await Promise.all([call(bgaDecklist, { query: LIST }), call(bgaDecklist, { query: LIST })])
+      const linked = (await query("SELECT deck_id FROM sealed_pools WHERE sub = 'hugo'")).rows[0].deck_id
+      expect(answers.map(a => a.body['hydra:member'][0].id)).toEqual([linked, linked])
+    })
+
+    it('does not replace a deck the player saves while the random one is being created', async () => {
+      decksApi(async method => {
+        if (method !== 'POST') return answer(200)
+        await query("UPDATE sealed_pools SET deck_id = 'deck-mine', deck_name = 'BGA cup', deck_card_quantity = 30 WHERE sub = 'hugo'")
+        return answer(201, { id: 'deck-random' })
+      })
+      const res = await call(bgaDecklist, { query: LIST })
+      expect(res.body['hydra:member'][0].id).toBe('deck-mine')
+      expect((await query("SELECT deck_id FROM sealed_pools WHERE sub = 'hugo'")).rows[0].deck_id).toBe('deck-mine')
+    })
+
+    it('simultaneous first calls never fail on the pool binding', async () => {
+      decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-hugo' }) : answer(200)))
+      for (let i = 0; i < 10; i++) {
+        const q = { ...LIST, tournamentId: `7374${i}` }
+        const answers = await Promise.all([1, 2, 3].map(() => call(bgaDecklist, { query: q })))
+        expect(answers.map(a => a.statusCode)).toEqual([200, 200, 200])
+      }
+    })
+
     it('keeps serving the known deck while decks-api is down', async () => {
       decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-hugo' }) : answer(200)))
       await call(bgaDecklist, { query: LIST })

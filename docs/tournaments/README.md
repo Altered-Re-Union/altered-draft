@@ -339,9 +339,9 @@ sequenceDiagram
   AD->>DA: ensureDeck: GET /api/decks/{deck_id} (reconcile format / isDraft / name)
   alt no deck, or deck gone (404)
     AD->>AD: loadPool + buildRandomDeck
-    AD->>DA: POST /api/decks { name: "Random …", isDraft: true }
-    AD->>DB: updateDeckSummary(pool, deckId)
-    AD->>DA: PATCH { isDraft: false }
+    AD->>DA: POST /api/decks { name: "Random …" }
+    AD->>DB: linkMintedDeck(pool, deckId), unless the pool got a deck meanwhile
+    AD->>DA: PATCH { name }
   end
   AD-->>GW: hydra collection with the one deck summary
   GW-->>BGA: same body, byte for byte
@@ -607,12 +607,12 @@ call):
 - Re-derives from the live card list: `format` forced to `sealed`, `isDraft` forced to
   `false`, name rebuilt from the pool (`Invalid ` prefix when invalid). Any drift is PATCHed to decks-api and the summary refreshed.
 - If there is no deck (or it is empty/gone): `buildRandomDeck` from the pool (`loadPool`),
-  `POST` as **`isDraft: true` first**, link it to the pool (`updateDeckSummary`), then
-  `PATCH { isDraft: false }`. The two-step was required by altered-core-decks-api: it
-  validated non-draft decks by calling back `/api/tournament-pool-by-deck` and cached a
-  failure for 30 s per deck id, so validating before the link existed poisoned the cache.
-  DeckApi validates drafts too but does not cache a 404 (no pool linked yet), so the same
-  sequence works with both.
+  `POST`, link it to the pool (`linkMintedDeck`), then `PATCH { name }`: the decks API checks the
+  pool by calling back `/api/tournament-pool-by-deck`, so the deck only validates once linked
+  (DeckApi does not cache "no pool linked"). `isDraft` is not sent, DeckApi owns it. The link is
+  only written if the pool's deck has not changed since it was read: when two BGA calls overlap,
+  or the player saves their own deck meanwhile, the first linked deck is kept and answered, and
+  the extra random deck stays unused in the player's decks.
 
 **Naming** (fixed literals, do not translate the prefixes):
 
@@ -1003,8 +1003,8 @@ accepts in place of `write-deck` on **sealed** decks only:
 | Call | When |
 | --- | --- |
 | `GET /api/decks/{id}` | `ensureDeck` existence + reconciliation check. |
-| `PATCH /api/decks/{id}` (`Content-Type: application/merge-patch+json`) | Reconcile `format` / `isDraft` / `name`; flip the minted deck off draft. |
-| `POST /api/decks` `{ name, format: "sealed", isDraft: true, isPublic: false, deckCards: [{ cardReference, quantity }] }` | Mint a random deck. |
+| `PATCH /api/decks/{id}` (`Content-Type: application/merge-patch+json`) | Reconcile `format` / `name`; re-validate the minted deck once linked. |
+| `POST /api/decks` `{ name, format: "sealed", isPublic: false, deckCards: [{ cardReference, quantity }] }` | Mint a random deck. |
 | `DELETE /api/decks/{id}` | On normal-pool reset (best-effort). |
 
 Frontend, through the same-origin proxies `api/decks/index.js` (GET list, POST create) and
