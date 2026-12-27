@@ -922,7 +922,10 @@ Handlers read query params from `req.query` or the URL (both Vercel and Express)
 }
 ```
 
-Zero or one member. Empty only when a deck could not be minted at all (e.g. decks-api down).
+Zero or one member. Empty only when the pool itself has no cards. When a deck is needed and cannot
+be saved, the answer is `502 { "error": "random_deck_failed" }` (altered-bga-api retries it once),
+never an empty list nor the id of a deleted deck. BGA shows the same "No Sealed deck found" screen
+either way, but the failure is visible in altered-bga-api's request logs.
 
 ### 9.2 BGA → altered-bga-api
 
@@ -993,7 +996,9 @@ connection errors / 502 / 503 / 504 / Cloudflare 520–524 (`Upstream:Retries`, 
 ### 9.5 altered-draft → decks-api
 
 Server-side (`api/_lib/tournamentPool.js`, `api/tournament-normal-pool.js`), always with the
-**player's** bearer token (never a service account):
+**player's** bearer token (never a service account). BGA's tokens only carry `read-decks`, so the
+`POST` / `PATCH` below also send `X-Api-Key: $DECKS_API_KEY`, which DeckApi (`ApiKeys:AlteredDraft`)
+accepts in place of `write-deck` on **sealed** decks only:
 
 | Call | When |
 | --- | --- |
@@ -1017,6 +1022,7 @@ Frontend, through the same-origin proxies `api/decks/index.js` (GET list, POST c
 | `DATABASE_SSL` | `true`/`false` override of the localhost heuristic (AlteredOps sets `false`). |
 | `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET` | Login + `verifySub` userinfo URL (`src/lib/endpoints.js`). |
 | `DECKS_API_URL` | decks-api base (default `https://decks.alteredcore.org`). |
+| `DECKS_API_KEY` | Secret, server-side only. DeckApi's `ApiKeys:AlteredDraft` (§9.5). Unset: no random deck for players coming from BGA. |
 | `CARDS_API_URL`, `CDN_URL` | Unique resolution and images. |
 | `TOURNAMENT_MODERATOR_ROLE`, `TOURNAMENT_MODERATORS` | Optional. Moderators of declared tournaments: a Keycloak realm role name, and/or a comma-separated allowlist of subs (§14). |
 | `SEALED_ATTESTATION_SECRET` | Provisioned on AlteredOps, **not read by any code**. |
@@ -1243,6 +1249,7 @@ would need binding an already-completed `draft_rooms` result to a tournament id 
 | 2026-10-18 | **Lot 1 review fixes** (PR #20): detach releases the pools a declaration adopted (`adopted_at`) instead of deleting them; pool creation guarded against a concurrent config edit or detach (409, never a stale config or a 500); one deck save at a time on the pool page (no duplicate decks); "Reconnect, input kept" on the form; indexes on `tournament_ref` and the legacy BGA id; `scripts/` in the image for the container freeze; golden test of the legacy regeneration. |
 | 2026-11-02 | **Hub tidy-up** (§14.8): "My pools" folds the pools of ended / cancelled tournaments; a player can hide a BGA tournament (an organizer forgot to close it, an old legacy event) from "Ongoing" or "My pools", one hide per BGA id for the whole hub (`hidden_tournaments`), dropped when a new tournament is declared on that id. Home's "Tournaments" opens the hub without login; an ended tournament's pool reads "See my deck". |
 | 2026-11-04 | **Versioned ban list** (PR #30): exact suspended printings (`v2`, altered.re's list) instead of whole cards; each tournament keeps the version stamped in `config.banlist` at creation (absent = `v1`), so a tournament already dealing pools keeps its rules; `replace-banned-cards.mjs` follows each tournament's version. |
+| 2026-12-27 | **Random deck on BGA fixed**: since the switch to DeckApi (2026-12-14), which enforces the deck scopes, BGA's read-only token could no longer save it (403) and players got "No Sealed deck found". Service key `DECKS_API_KEY`; a failed save is now a 502. |
 
 Decisions worth knowing: pools are stored (the upstream set file's order must not change a
 running pool); decks-api stays a thin consumer (no binding state of its own);

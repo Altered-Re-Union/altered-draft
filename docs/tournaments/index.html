@@ -858,7 +858,7 @@ erDiagram
   "hydra:totalItems": 1,
   "hydra:view": { "@id": "/api/tournament-bga-decklist?tournamentId=597924&…", "@type": "hydra:PartialCollectionView" }
 }</code></pre>
-<p>Zero or one member. Empty only when a deck could not be minted at all (e.g. decks-api down).</p>
+<p>Zero or one member. Empty only when the pool itself has no cards. When a deck is needed and cannot be saved, the answer is <code>502 { "error": "random_deck_failed" }</code> (altered-bga-api retries it once), never an empty list nor the id of a deleted deck. BGA shows the same "No Sealed deck found" screen either way, but the failure is visible in altered-bga-api's request logs.</p>
 
 <h3>9.2 BGA → altered-bga-api</h3>
 <p>The AlteredBGA game code (<code>modules/php/States/SetupTrait.php</code>) builds the envelope itself with <code>base64_encode(json_encode(...))</code> (standard base64 with padding; altered-bga-api accepts base64 and base64url alike) and calls BGA's platform functions <code>get_player_decks</code> / <code>get_player_deck_content</code>. BGA's platform then calls altered-bga-api with the player's Re:Union bearer token and <strong>appends <code>tournamentId</code> and <code>gameId</code> as raw query params</strong> (the game code never sets them). The only free-text fields the game code controls are <code>eventFormat</code> (deck list) and <code>{id}</code> (deck content), hence the envelope. <code>env</code> is the BGA game name (<code>altered</code>, or the test instance's name), <code>mode</code> is BGA table option 201 (the rating mode, hence sometimes a bare number). <code>tableId</code> is sent as a string.</p>
@@ -892,7 +892,7 @@ erDiagram
 </ul>
 
 <h3>9.5 altered-draft → decks-api</h3>
-<p>Server-side, always with the <strong>player's</strong> bearer token (never a service account):</p>
+<p>Server-side, always with the <strong>player's</strong> bearer token (never a service account). BGA's tokens only carry <code>read-decks</code>, so the <code>POST</code> / <code>PATCH</code> below also send <code>X-Api-Key: $DECKS_API_KEY</code>, which DeckApi (<code>ApiKeys:AlteredDraft</code>) accepts in place of <code>write-deck</code> on <strong>sealed</strong> decks only:</p>
 <table class="wrap">
 <tr><th>Call</th><th>When</th></tr>
 <tr><td><span class="pill get">GET</span> <code>/api/decks/{id}</code></td><td><code>ensureDeck</code> existence + reconciliation check.</td></tr>
@@ -913,6 +913,7 @@ erDiagram
 <tr><td><code>DATABASE_SSL</code></td><td><code>true</code>/<code>false</code> override of the localhost heuristic (AlteredOps sets <code>false</code>).</td></tr>
 <tr><td><code>KEYCLOAK_ISSUER</code>, <code>KEYCLOAK_CLIENT_ID</code>, <code>KEYCLOAK_CLIENT_SECRET</code></td><td>Login + <code>verifySub</code> userinfo URL (<code>src/lib/endpoints.js</code>).</td></tr>
 <tr><td><code>DECKS_API_URL</code></td><td>decks-api base (default <code>https://decks.alteredcore.org</code>).</td></tr>
+<tr><td><code>DECKS_API_KEY</code></td><td>Secret, server-side only. DeckApi's <code>ApiKeys:AlteredDraft</code> (<a href="#s9">§9.5</a>). Unset: no random deck for players coming from BGA.</td></tr>
 <tr><td><code>CARDS_API_URL</code>, <code>CDN_URL</code></td><td>Unique resolution and images.</td></tr>
 <tr><td><code>TOURNAMENT_MODERATOR_ROLE</code>, <code>TOURNAMENT_MODERATORS</code></td><td>Optional. Moderators of declared tournaments: a Keycloak realm role name, and/or a comma-separated allowlist of subs (<a href="#s14">§14</a>).</td></tr>
 <tr><td><code>SEALED_ATTESTATION_SECRET</code></td><td>Provisioned on AlteredOps, <strong>not read by any code</strong>.</td></tr>
@@ -1032,6 +1033,7 @@ curl -s "http://localhost:8080/api/tournament-bga-decklist?tournamentId=42&amp;g
 <tr><td>2026-10-18</td><td><strong>Lot 1 review fixes</strong> (PR #20): detach releases the pools a declaration adopted (<code>adopted_at</code>) instead of deleting them; pool creation guarded against a concurrent config edit or detach (409, never a stale config or a 500); one deck save at a time on the pool page (no duplicate decks); "Reconnect, input kept" on the form; indexes on <code>tournament_ref</code> and the legacy BGA id; <code>scripts/</code> in the image for the container freeze; golden test of the legacy regeneration.</td></tr>
 <tr><td>2026-11-02</td><td><strong>Hub tidy-up</strong> (<a href="#s14-8">§14.8</a>): "My pools" folds the pools of ended / cancelled tournaments; a player can hide a BGA tournament (an organizer forgot to close it, an old legacy event) from "Ongoing" or "My pools", one hide per BGA id for the whole hub (<code>hidden_tournaments</code>), dropped when a new tournament is declared on that id. Home's "Tournaments" opens the hub without login; an ended tournament's pool reads "See my deck".</td></tr>
 <tr><td>2026-11-04</td><td><strong>Versioned ban list</strong> (PR #30): exact suspended printings (<code>v2</code>, altered.re's list) instead of whole cards; each tournament keeps the version stamped in <code>config.banlist</code> at creation (absent = <code>v1</code>), so a tournament already dealing pools keeps its rules; <code>replace-banned-cards.mjs</code> follows each tournament's version.</td></tr>
+<tr><td>2026-12-27</td><td><strong>Random deck on BGA fixed</strong>: since the switch to DeckApi (2026-12-14), which enforces the deck scopes, BGA's read-only token could no longer save it (403) and players got "No Sealed deck found". Service key <code>DECKS_API_KEY</code>; a failed save is now a 502.</td></tr>
 </table>
 <p>Decisions worth knowing: pools are stored (the upstream set file's order must not change a running pool); decks-api stays a thin consumer (no binding state of its own); the hero is "just another pool ref"; validation rejects rather than flags; a normal-pool reset deletes the deck to keep decks-api caching simple; only the <code>B</code> printing of each card is stocked, so alt-art refs never appear in pools.</p>
 </section>

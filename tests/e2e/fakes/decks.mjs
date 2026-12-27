@@ -1,13 +1,14 @@
 // Fake Re:Union decks-api: in-memory decks owned by the token's `sub`, the hydra list shape
 // and the merge-patch PATCH contract of the real one (application/json PATCH → 415, which
-// the app's server code relies on). Never calls back into altered-draft and never rejects
+// the app's server code relies on). Writes need `write-deck`, or our service key on a sealed
+// deck, as on DeckApi. Never calls back into altered-draft and never rejects
 // a deck — sealed-deck validation is the integration suite's job.
 import express from 'express'
 import { randomUUID } from 'node:crypto'
 
 const PATCHABLE = ['name', 'isDraft', 'isPublic', 'format', 'deckCards']
 
-export function createDecksApi({ authenticate }) {
+export function createDecksApi({ authenticate, scopesOf, serviceKey }) {
   let decks = new Map() // id → { owner, deck }
   let requests = []
 
@@ -26,6 +27,11 @@ export function createDecksApi({ authenticate }) {
     return entry && entry.owner === req.persona.sub ? entry : null
   }
 
+  // DeckApi's rule (ApiKeys:AlteredDraft): the key replaces the scope on POST / PATCH of a sealed deck only.
+  const mayWrite = (req, format) => scopesOf(req).includes('write-deck')
+    || (req.method !== 'DELETE' && format === 'sealed' && req.headers['x-api-key'] === serviceKey)
+  const forbidden = res => res.status(403).json({ title: 'An error occurred', detail: 'Access Denied.', status: 403 })
+
   router.get('/api/decks', (req, res) => {
     const needle = String(req.query.name ?? '').toLowerCase()
     const member = [...decks.values()]
@@ -37,6 +43,7 @@ export function createDecksApi({ authenticate }) {
 
   router.post('/api/decks', (req, res) => {
     const body = req.body || {}
+    if (!mayWrite(req, body.format)) return forbidden(res)
     const now = new Date().toISOString()
     const deck = {
       id: randomUUID(), name: body.name ?? '', format: body.format ?? 'standard', isDraft: body.isDraft ?? true,
@@ -58,13 +65,16 @@ export function createDecksApi({ authenticate }) {
     }
     const entry = owned(req, req.params.id)
     if (!entry) return res.status(404).json({ error: 'not_found' })
+    if (!mayWrite(req, entry.deck.format)) return forbidden(res)
     for (const key of PATCHABLE) if (req.body && key in req.body) entry.deck[key] = req.body[key]
     entry.deck.updatedAt = new Date().toISOString()
     res.json(entry.deck)
   })
 
   router.delete('/api/decks/:id', (req, res) => {
-    if (!owned(req, req.params.id)) return res.status(404).json({ error: 'not_found' })
+    const entry = owned(req, req.params.id)
+    if (!entry) return res.status(404).json({ error: 'not_found' })
+    if (!mayWrite(req, entry.deck.format)) return forbidden(res)
     decks.delete(req.params.id)
     res.status(204).end()
   })
