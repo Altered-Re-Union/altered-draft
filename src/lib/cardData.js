@@ -24,13 +24,14 @@ export function cardImageUrl(reference, lang = 'EN') {
 
 const cache = {}
 
-export async function fetchSet(setCode, lang = 'EN') {
+// `signal` is optional: only the display pages (cardLoader.js) bound the request.
+export async function fetchSet(setCode, lang = 'EN', { signal } = {}) {
   const key = `${setCode}_${lang}`
   if (cache[key]) return cache[key]
 
   const url = `${endpoints().cardDbUrl}/${setCode}/${setCode}_${lang}.json`
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`Failed to fetch set ${setCode} (${lang}): ${res.status}`)
+  const res = await (signal ? fetch(url, { signal }) : fetch(url))
+  if (!res.ok) throw Object.assign(new Error(`Failed to fetch set ${setCode} (${lang}): ${res.status}`), { status: res.status })
 
   const json = await res.json()
   const raw = Array.isArray(json) ? json : (json['hydra:member'] || [])
@@ -89,6 +90,8 @@ export function canonicalCardRef(ref) {
 }
 
 const LOCALE = { EN: 'en-us', FR: 'fr-fr', ES: 'es-es', DE: 'de-de', IT: 'it-it' }
+// Key of the cards API's per-locale fields: 'en', 'fr', …
+export const apiLocale = lang => (LOCALE[lang] ?? 'en-us').slice(0, 2)
 const uniqueCache = {}
 
 // A stalled cards.alteredcore.org request must not hang the page: abort it so the retries /
@@ -246,7 +249,7 @@ function normalizeCard(raw, lang = 'EN') {
 // nested, and powers are flat integers (no #…# markers). Its `imagePath` points at the
 // now-dead S3 buckets, so we ignore it. A unique's face exists on no host: `imagePath` stays
 // null and `faceLang` tells CardImage to draw it (uniqueFaces.js) — never the base rare's art.
-function normalizeAlteredCore(raw, loc = 'en', lang = 'EN') {
+export function normalizeAlteredCore(raw, loc = 'en', lang = 'EN') {
   const refStr = raw.reference ?? ''
   const unique = isUniqueRef(refStr)
   const pick = obj => obj == null ? null
