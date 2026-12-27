@@ -96,7 +96,7 @@ manual close), automated cleanup of old pools.
 | altered-bga-api | Gateway in front of decks-api for BGA. Short-circuits the sealed deck LIST to altered-draft. Also ingests end-of-game stats (separate feature). |
 | BGA (AlteredBGA game code + BGA platform) | Runs the tournament and the games. The game code (PHP, `modules/php/States/SetupTrait.php`) builds the envelope and calls BGA's platform proxy, which forwards to altered-bga-api with the player's bearer token and appends `tournamentId`/`gameId`. The game client (`altered.js`) drives the sealed-specific screens. |
 | Keycloak (`auth.altered.re`) | Identity. Every tournament endpoint verifies the player's bearer token against Keycloak's userinfo. |
-| Card data sources | Set files from the PolluxTroy0 GitHub DB, uniques from `cards.alteredcore.org`, images from `cdn.alteredcore.org`. |
+| Card data sources | Pool generation (server): set files from the PolluxTroy0 GitHub DB. Display (browser): `cards.alteredcore.org` by reference, set files as a fallback. Uniques from `cards.alteredcore.org`, images from `cdn.alteredcore.org`. |
 
 ### 2.2 Pages in altered-draft
 
@@ -299,7 +299,7 @@ sequenceDiagram
   end
   AD->>AD: loadPool(sub, row) → stored cards + boosters (legacy row: regenerated)
   AD-->>P: { id, kind, cards, boosters, deck: null, ... }
-  P->>P: fetchSet(set) + fetchUniques(unique refs) → cardMap
+  P->>P: loadDisplayCards(refs) + fetchUniques(unique refs) → cardMap
   P->>P: PackReveal (first open), then full-pool deckbuilder
   P->>P: player adds a card (deck 0 → 1)
   Note over P: throttled 2 s
@@ -489,6 +489,11 @@ Details that matter:
   (`config.banlist`, see `src/lib/banlist.js`: absent = the legacy whole-card list).
 - Card rendering resolves uniques live per ref (`fetchUniques` → `cards.alteredcore.org`,
   image = the base `_R1` art on the CDN).
+- The other cards a page displays are loaded by `loadDisplayCards` (`src/lib/cardLoader.js`):
+  cards API `POST /api/cards/batch` first, then the set files for whatever is missing, each
+  retried. A set neither source could give is reported on the page (`CardLoadError.jsx`: set,
+  reasons, Retry), in the booster opening too. Generation never goes through it: the draws
+  depend on the set files' order (§4.3).
 
 ### 4.3 Why pools are stored
 
@@ -789,6 +794,7 @@ isDraft, isPublic, user, deckCards[], stats, formatErrors, legalityDetail }`.
 | `src/lib/packGenerator.js` | `generateTournamentSealedPool(cards, rng, { boosters, uniqueRefs, includeHeroes })`, `generateOnePack` with injectable rng, `splitPools`. |
 | `src/lib/randomDeck.js` | `buildRandomDeck(poolCards, cardMap, { size })`: shared by the UI button and `ensureDeck`. |
 | `src/lib/cardData.js` | `fetchSet`, `fetchUniques`, `isUniqueRef`, `cardImageUrl`. |
+| `src/lib/cardLoader.js` | `loadDisplayCards(refs, lang)` → `{ cards, failures }` (browser display only), `cardRefsIn(state)`; `useCardLoader.js` adds the failures / Retry state. |
 | `src/lib/tournamentApi.js` | Frontend client for the tournament endpoints (adds the Bearer token, optional on the public tournament reads; throws with `.status`/`.data`). |
 | `src/lib/decks.js` | Frontend decks-api client via the proxies (`listDecks`, `getDeck`, `createDeck`, `updateDeck`, `toDeckCards`, `deckCardsToRefs`). |
 | `src/components/TournamentPoolView.jsx` | Shared pool/deckbuilder screen, validity, random deck, reset, throttled sync, reveal gating, optional back link. |

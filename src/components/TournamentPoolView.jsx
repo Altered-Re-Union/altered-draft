@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
-import { fetchSet, fetchUniques, isUniqueRef } from '../lib/cardData.js'
+import { fetchUniques, isUniqueRef } from '../lib/cardData.js'
 import { warmUniqueRenderer } from '../lib/uniqueFaces.js'
-import { setCodeFromRef } from '../lib/assets.js'
+import { useCardLoader } from '../lib/useCardLoader.js'
 import { createDeck, updateDeck, toDeckCards, getDeck, deckCardsToRefs } from '../lib/decks.js'
 import { syncPoolDeck } from '../lib/tournamentApi.js'
 import { syncDeckToPool } from '../lib/poolDeckSync.js'
@@ -10,6 +10,7 @@ import { createSerialRunner } from '../lib/serialRunner.js'
 import { buildRandomDeck } from '../lib/randomDeck.js'
 import { useLang } from '../lib/i18n/i18n.jsx'
 import PoolGrid from './PoolGrid.jsx'
+import CardLoadError from './CardLoadError.jsx'
 import PackReveal from './PackReveal.jsx'
 import TopNav from './TopNav.jsx'
 import Footer from './Footer.jsx'
@@ -47,6 +48,7 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
   const { t } = useLang()
   const [pool, setPool] = useState(null)
   const [cardMap, setCardMap] = useState({})
+  const { loadCards, failures, retry, retrying } = useCardLoader(setCardMap)
   const [deck, setDeck] = useState({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -63,6 +65,8 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
   // sync, or a BGA-generated "Random …" deck would lose that name the moment the player
   // merely opens the page, before they've touched anything.
   const skipNextSyncRef = useRef(false)
+  const cardsMissing = failures.length > 0
+  const editedWithMissingRef = useRef(false)
 
   const loadPool = useCallback(async () => {
     setLoading(true)
@@ -76,19 +80,13 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
       const refs = Object.keys(data.cards)
       // Their faces will be drawn: warm the renderer while the set files load.
       if (refs.some(isUniqueRef)) warmUniqueRenderer()
-      const map = {}
-      // Client twin of the server's buildCardMap: a mono-faction pool has no set_code, so the
-      // sets come from the (non-unique) refs themselves.
-      const setCodes = [...new Set(refs.filter(r => !isUniqueRef(r)).map(setCodeFromRef).filter(Boolean))]
-      if (!setCodes.length && data.setCode) setCodes.push(data.setCode)
-      const sets = await Promise.all(setCodes.map(s => fetchSet(s).catch(() => [])))
-      for (const c of sets.flat()) map[c.reference] = c
+      const map = await loadCards(refs)
       const uniqueRefs = refs.filter(r => isUniqueRef(r) && !map[r])
       if (uniqueRefs.length) {
         const uCards = await fetchUniques(uniqueRefs)
         for (const c of uCards) map[c.reference] = c
       }
-      setCardMap(map)
+      setCardMap(prev => ({ ...prev, ...map })) // merged: a quick Retry may have landed first
 
       // Seed the local deck editor from whatever's already been synced for this pool.
       // We don't have a per-card deck breakdown server-side (only the summary), so an
@@ -113,7 +111,7 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
     } finally {
       setLoading(false)
     }
-  }, [load, t])
+  }, [load, loadCards, t])
 
   useEffect(() => { loadPool() }, [loadPool])
 
@@ -223,8 +221,17 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
 
   useEffect(() => {
     if (skipNextSyncRef.current) { skipNextSyncRef.current = false; return }
+    if (cardsMissing) editedWithMissingRef.current = true
     scheduleSync()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a deck edit triggers the sync, not cardsMissing
   }, [deck, scheduleSync])
+  // A deck edited while cards were missing was saved with an incomplete validity / hero:
+  // save it again once a retry has brought them in.
+  useEffect(() => {
+    if (cardsMissing || !editedWithMissingRef.current) return
+    editedWithMissingRef.current = false
+    scheduleSync()
+  }, [cardsMissing, scheduleSync])
   useEffect(() => () => { if (syncTimerRef.current) clearTimeout(syncTimerRef.current) }, [])
 
   function handleResetDeck() {
@@ -289,6 +296,7 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
           onAdd={addCard}
           onRemove={removeCard}
           onClose={dismissReveal}
+          loadError={cardsMissing ? <CardLoadError failures={failures} onRetry={retry} retrying={retrying} /> : null}
         />
       )}
       <div className="w-full px-4 py-4 flex-1 flex flex-col">
@@ -317,7 +325,7 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
           )}
           {syncing && <span className="text-xs text-faint">{t('tournamentPoolView.syncingDeck')}</span>}
           <div className="ml-auto flex items-center gap-2">
-            <button onClick={handleMakeRandomDeck} disabled={loading || deckTotal > 0}
+            <button onClick={handleMakeRandomDeck} disabled={loading || cardsMissing || deckTotal > 0}
               title={deckTotal > 0 ? t('tournamentPoolView.makeRandomDeckTitleDisabled') : t('tournamentPoolView.makeRandomDeckTitleEnabled')}
               className="text-xs px-3 py-1.5 rounded bg-surface2 hover:bg-surface3 disabled:opacity-40 transition-colors">
               {t('tournamentPoolView.makeRandomDeck')}
@@ -335,6 +343,7 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
           </div>
         </div>
         {error && <p className="text-danger text-sm mb-2">{error}</p>}
+        <CardLoadError failures={failures} onRetry={retry} retrying={retrying} />
 
         {/* Deckbuilding is always the full pool — the pack-by-pack experience is the
             first-open reveal overlay, not a persistent tab (avoids a "which tab?" step). */}

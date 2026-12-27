@@ -25,6 +25,7 @@ Every Re:Union / Community service URL lives in ONE module shared by server and 
 
 ## Card data
 - Source: `https://raw.githubusercontent.com/PolluxTroy0/Altered-TCG-Card-Database/main/SETS/{SET}/{SET}_{LANG}.json`
+- **Two loaders, on purpose.** GENERATION (server `poolBuilder.js`, Lobby) uses `fetchSet`: seeded draws pick cards by index in the set file, so its source/order must not change. DISPLAY (`TournamentPoolView`, `Sealed`, `Draft`, `Results`) uses `loadDisplayCards(refs, lang)` (`src/lib/cardLoader.js`): cards API `POST /api/cards/batch` (max 200 refs per call, we send 100; one light request instead of ~1 MB per set) → set files for what is missing → `failures`, each source retried, 12 s / 45 s timeouts. `useCardLoader` + `CardLoadError.jsx` show the missing set, both reasons and a Retry (also inside `PackReveal`, which would otherwise wait forever). Never swallow a load failure with `.catch(() => [])` on a display page: that hid the Dec 2026 "cards show as references, group ??" bug (an iPhone that lost one set file out of two on every load). E2E: `card-loading.spec.js`.
 - Root is a **plain array** (NOT `hydra:member`).
 - Key per-card fields (see `src/lib/cardData.js` `normalizeCard`):
   - `mainFaction.reference` → faction (AX/BR/LY/MU/OR/YZ)

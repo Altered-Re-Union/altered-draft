@@ -48,8 +48,10 @@ function singleSetOf(refs) {
  *
  * @param {string[][]} packs - packs to reveal in order; when `hasBonus`, the LAST one is the
  *   guaranteed-unique "8th booster".
+ * @param {React.ReactNode} loadError - shown instead of the spinner when some of the current
+ *   pack's cards could not be loaded (the pack would otherwise wait for them forever).
  */
-export default function PackReveal({ packs, hasBonus = false, sourceType = 'set', cardMap, deck, poolCounts, onAdd, onRemove, onClose }) {
+export default function PackReveal({ packs, hasBonus = false, sourceType = 'set', cardMap, deck, poolCounts, onAdd, onRemove, onClose, loadError = null }) {
   const [index, setIndex] = useState(0)
   const [ready, setReady] = useState(false)
   const packsRef = useRef(packs)
@@ -146,7 +148,7 @@ export default function PackReveal({ packs, hasBonus = false, sourceType = 'set'
             onZoomSkip={onClose}
             zoomSkipLabel={isLast ? t('packReveal.seeFullPool') : t('packReveal.skipAndSeeFullPool')}
           />
-        ) : (
+        ) : loadError && resolvedCount < currentPack.length ? loadError : (
           <div className="h-full flex flex-col items-center justify-center gap-3 text-muted">
             <div className="w-8 h-8 rounded-full border-2 border-line border-t-accent animate-spin" />
             <span className="text-sm">{t('packReveal.openingBooster')}</span>
