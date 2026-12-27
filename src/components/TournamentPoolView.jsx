@@ -97,6 +97,10 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
           const existingDeck = await getDeck(data.deck.id)
           const counts = {}
           for (const ref of deckCardsToRefs(existingDeck)) counts[ref] = (counts[ref] ?? 0) + 1
+          // A deck edited elsewhere can hold cards from outside the pool: they count in its
+          // validity too.
+          const strays = Object.keys(counts).filter(ref => !map[ref])
+          if (strays.length) await loadCards(strays, 'EN', { append: true })
           setDeck(counts)
         } catch {
           // Deck may have been deleted server-side (e.g. a prior reset's best-effort
@@ -228,10 +232,10 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
   // A deck edited while cards were missing was saved with an incomplete validity / hero:
   // save it again once a retry has brought them in.
   useEffect(() => {
-    if (cardsMissing || !editedWithMissingRef.current) return
+    if (loading || cardsMissing || !editedWithMissingRef.current) return
     editedWithMissingRef.current = false
     scheduleSync()
-  }, [cardsMissing, scheduleSync])
+  }, [loading, cardsMissing, scheduleSync])
   useEffect(() => () => { if (syncTimerRef.current) clearTimeout(syncTimerRef.current) }, [])
 
   function handleResetDeck() {
@@ -326,7 +330,7 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
           {syncing && <span className="text-xs text-faint">{t('tournamentPoolView.syncingDeck')}</span>}
           <div className="ml-auto flex items-center gap-2">
             <button onClick={handleMakeRandomDeck} disabled={loading || cardsMissing || deckTotal > 0}
-              title={deckTotal > 0 ? t('tournamentPoolView.makeRandomDeckTitleDisabled') : t('tournamentPoolView.makeRandomDeckTitleEnabled')}
+              title={cardsMissing ? t('cardLoadError.title') : deckTotal > 0 ? t('tournamentPoolView.makeRandomDeckTitleDisabled') : t('tournamentPoolView.makeRandomDeckTitleEnabled')}
               className="text-xs px-3 py-1.5 rounded bg-surface2 hover:bg-surface3 disabled:opacity-40 transition-colors">
               {t('tournamentPoolView.makeRandomDeck')}
             </button>
@@ -343,7 +347,8 @@ export default function TournamentPoolView({ title, load, reset, backTo = null }
           </div>
         </div>
         {error && <p className="text-danger text-sm mb-2">{error}</p>}
-        <CardLoadError failures={failures} onRetry={retry} retrying={retrying} />
+        {/* During the booster opening, the overlay shows it instead. */}
+        {!(showReveal && hasBoosters) && <CardLoadError failures={failures} onRetry={retry} retrying={retrying} />}
 
         {/* Deckbuilding is always the full pool — the pack-by-pack experience is the
             first-open reveal overlay, not a persistent tab (avoids a "which tab?" step). */}

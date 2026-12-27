@@ -490,8 +490,8 @@ Details that matter:
 - Card rendering resolves uniques live per ref (`fetchUniques` → `cards.alteredcore.org`,
   image = the base `_R1` art on the CDN).
 - The other cards a page displays are loaded by `loadDisplayCards` (`src/lib/cardLoader.js`):
-  cards API `POST /api/cards/batch` first, then the set files for whatever is missing, each
-  retried. A set neither source could give is reported on the page (`CardLoadError.jsx`: set,
+  cards API `POST /api/cards/batch` first, then the set files for whatever is still missing
+  after 3 s; a failed request gets one more try. A set neither source could give is reported on the page (`CardLoadError.jsx`: set,
   reasons, Retry), in the booster opening too. Generation never goes through it: the draws
   depend on the set files' order (§4.3).
 

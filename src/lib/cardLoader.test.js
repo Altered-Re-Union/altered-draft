@@ -102,6 +102,36 @@ describe('loadDisplayCards', () => {
     expect(failures).toEqual([])
   })
 
+  it('starts the set files after 3 s when the API is slow, without waiting for it', async () => {
+    api = (refs, url, opts) => hang(url, opts)
+    let done = false
+    const p = load([CORE]).then(r => { done = true; return r })
+    await vi.advanceTimersByTimeAsync(2900)
+    expect(dbCalls).toEqual([])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(done).toBe(true)
+    expect((await p).cards[CORE].name).toBe(`db ${CORE}`)
+  })
+
+  it('uses a slow API answer when the set files fail', async () => {
+    api = refs => new Promise(resolve => setTimeout(() => resolve(ok(refs.map(r => apiCard(r)))), 8000))
+    db = () => http(503)
+    const { cards, failures } = await run([CORE])
+    expect(cards[CORE].name).toBe(`api ${CORE}`)
+    expect(failures).toEqual([])
+  })
+
+  it('hands over the cards as they arrive, without waiting for a slow set', async () => {
+    api = () => http(503)
+    db = (set, url, opts) => set === 'ALIZE' ? hang(url, opts) : ok(DB_REFS[set].map(dbCard))
+    const seen = []
+    const p = load([CORE, ALIZE], 'EN', cards => seen.push(Object.keys(cards)))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(seen).toEqual([[CORE]])
+    await vi.runAllTimersAsync()
+    expect((await p).failures.map(f => f.setCode)).toEqual(['ALIZE'])
+  })
+
   it('moves on without a second try when the API hangs', async () => {
     api = (refs, url, opts) => hang(url, opts)
     const { cards } = await run([CORE])

@@ -1,11 +1,15 @@
 // Loading the cards a page displays (src/lib/cardLoader.js): the cards API first, the set files
 // as a fallback, and a visible error with a Retry when a set could not be loaded from either.
 // Failures are simulated in the browser with 429s (the guards refuse any 5xx).
+import fs from 'node:fs'
+import path from 'node:path'
 import { test, expect } from '../support/fixtures.js'
 import { multisetTournamentBody } from '../support/api.js'
-import { expectNoHorizontalScroll } from '../support/guards.js'
-import { openPoolPage } from '../support/pages.js'
-import { setOf } from '../support/pools.js'
+import { tokenFor } from '../support/auth.js'
+import { FAKES_URL, ROOT_DIR } from '../support/env.js'
+import { acceptNextDialog, expectNoHorizontalScroll } from '../support/guards.js'
+import { markRevealSeen, openPoolPage } from '../support/pages.js'
+import { setOf, storedPool } from '../support/pools.js'
 import { t } from '../support/i18n.js'
 import { startsWith } from '../support/text.js'
 
@@ -111,22 +115,76 @@ test('one set out of two missing: named with its reason, Retry brings it back', 
   await expect(page.getByRole('button', { name: t('tournamentPoolView.makeRandomDeck') })).toBeEnabled()
 })
 
-test('a deck edited while a set was missing survives the Retry and is saved again', async ({ openAs, seed, fakes }) => {
+test('a deck edited while a set was missing is saved again, with its hero, after the Retry', async ({ openAs, seed, fakes, db }) => {
   const { tournament } = await seedPool(seed)
   const { page, restore } = await openPool({ openAs, seed }, tournament, p => breakSet(p, 'EOLE'))
   await expect(alertBox(page)).toBeVisible()
-  await page.getByRole('button', { name: '+', exact: true }).first().click()
-  await expect(page.getByText(t('deckValidity.cardsOf30Plus', { n: 1 }))).toBeVisible()
-  await expect.poll(async () => (await fakes.decks('alice')).length).toBe(1)
-  await expect(page.getByText(t('tournamentPoolView.syncingDeck'))).toHaveCount(0)
+  // The heroes of the missing set are bare references: nothing says they are heroes.
+  const heroes = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'tests/e2e/fixtures/cards/EOLE/EOLE_EN.json'), 'utf8'))
+    .filter(c => c.cardType.reference === 'HERO').map(c => c.reference)
+  const { cards } = await storedPool(db, tournament.id, 'alice')
+  const hero = heroes.find(ref => cards[ref])
+  const heroRef = async () => (await db.query('SELECT deck_id, deck_hero_ref FROM sealed_pools WHERE tournament_ref = $1', [tournament.id])).rows[0]
+  await page.getByText(hero, { exact: true }).locator('xpath=ancestor::div[.//button][1]').getByRole('button', { name: '+', exact: true }).click()
+  await expect.poll(async () => (await heroRef()).deck_id).not.toBeNull()
+  expect((await heroRef()).deck_hero_ref).toBeNull()
 
   await restore()
-  const saved = page.waitForRequest(r => r.method() === 'PATCH' && r.url().includes('/api/decks/'))
   await retryButton(page).click()
-  await saved
   await expect(alertBox(page)).toHaveCount(0)
-  await expect(page.getByText(t('deckValidity.cardsOf30Plus', { n: 1 }))).toBeVisible()
+  await expect.poll(async () => (await heroRef()).deck_hero_ref).toBe(hero)
   expect(await fakes.decks('alice')).toHaveLength(1)
+})
+
+test('a deck card from outside the pool counts in the validity', async ({ openAs, seed, fakes, db }) => {
+  const { tournament } = await seedPool(seed)
+  const { page } = await openPool({ openAs, seed }, tournament)
+  await page.getByRole('button', { name: '+', exact: true }).first().click()
+  await expect.poll(async () => (await db.query('SELECT deck_id FROM sealed_pools WHERE tournament_ref = $1', [tournament.id])).rows[0].deck_id).not.toBeNull()
+  await expect(page.getByText(t('tournamentPoolView.syncingDeck'))).toHaveCount(0)
+
+  const [deck] = await fakes.decks('alice')
+  const all = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'tests/e2e/fixtures/cards/FUGUE/FUGUE_EN.json'), 'utf8'))
+  const strays = ['LY', 'MU'].map(f => all.find(c => c.mainFaction.reference === f && c.cardType.reference === 'CHARACTER').reference)
+  const res = await fetch(`${FAKES_URL}/decks/api/decks/${deck.id}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${await tokenFor('alice')}`, 'Content-Type': 'application/merge-patch+json' },
+    body: JSON.stringify({ deckCards: [...deck.deckCards, ...strays.map(cardReference => ({ cardReference, quantity: 1 }))] }),
+  })
+  expect(res.ok).toBe(true)
+  await page.reload()
+  await expect(page.getByText(t('deckValidity.cardsOf30Plus', { n: 3 }))).toBeVisible()
+  await expect(page.getByText(t('deckValidity.factionsOf3', { n: 3 }))).toBeVisible()
+})
+
+test('resetting a pool with a missing set reports the new pool, not the old one', async ({ openAs, api }) => {
+  const pool = (await api('alice').get('/api/tournament-normal-pool')).body
+  const page = await openAs('alice')
+  await markRevealSeen(page, pool)
+  await breakSet(page, 'EOLE')
+  await page.goto('/tournament/normal')
+  await expect(retryButton(page)).toBeEnabled()
+
+  // Hold the new pool's cards: the old message, and its Retry, must be gone meanwhile.
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  const hold = async route => { await held; await route.fallback() }
+  await page.route(BATCH, hold)
+  acceptNextDialog(page) // in case the reset asks for a confirmation
+  const asked = page.waitForRequest(r => r.url().includes('/cards/batch') && r.method() === 'POST')
+  await page.getByRole('button', { name: t('tournamentPoolView.resetPool') }).click()
+  await asked
+  await expect(alertBox(page)).toHaveCount(0)
+  release()
+  await expect(alertBox(page)).toContainText('Roots of Corruption')
+})
+
+test('a cards API that never answers does not hold the page back', async ({ openAs, seed }) => {
+  const { tournament } = await seedPool(seed)
+  const { page } = await openPool({ openAs, seed }, tournament, p => p.route(BATCH, () => {}))
+  await expect(page.getByRole('button', { name: t('tournamentPoolView.makeRandomDeck') })).toBeEnabled({ timeout: 8000 })
+  await expect(unknownGroup(page)).toHaveCount(0)
+  await expect(alertBox(page)).toHaveCount(0)
 })
 
 test('the booster opening reports a missing set instead of spinning forever', async ({ openAs, seed }) => {
@@ -135,9 +193,9 @@ test('the booster opening reports a missing set instead of spinning forever', as
   const restore = await breakSet(page, setOf(pool.boosters[0][0]))
   await page.goto(`/tournament/t/${tournament.id}/pool`)
   await expect(page.getByText(t('packReveal.openingYourPool'))).toBeVisible()
-  await expect(alertBox(page).first()).toBeVisible()
   const reveal = page.locator('.fixed.inset-0').filter({ hasText: t('packReveal.openingYourPool') })
   await expect(alertBox(reveal)).toBeVisible()
+  await expect(alertBox(page)).toHaveCount(1)
   await expect(reveal.getByText(t('packReveal.openingBooster'))).toHaveCount(0)
   await restore()
   await retryButton(reveal).click()
