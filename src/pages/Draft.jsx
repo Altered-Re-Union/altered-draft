@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { getRoom, updateRoomIfVersion, subscribeToRoom } from '../lib/roomStore.js'
-import { fetchSet, apiSetCode, fetchUniques, isUniqueRef, needsCardApi, uniqueRefsIn } from '../lib/cardData.js'
+import { fetchUniques, isUniqueRef, needsCardApi, uniqueRefsIn } from '../lib/cardData.js'
 import { applyPick, applyHeroPick } from '../lib/draftLogic.js'
 import { applyRochesterPick } from '../lib/rochesterLogic.js'
 import { applyRotisseriePick } from '../lib/rotisserieLogic.js'
@@ -11,6 +11,9 @@ import CardGrid from '../components/CardGrid.jsx'
 import RotisserieGrid from '../components/RotisserieGrid.jsx'
 import WinstonBoard from '../components/WinstonBoard.jsx'
 import DraftSidebar from '../components/DraftSidebar.jsx'
+import CardLoadError from '../components/CardLoadError.jsx'
+import { useCardLoader } from '../lib/useCardLoader.js'
+import { cardRefsIn } from '../lib/cardLoader.js'
 import PoolGrid from '../components/PoolGrid.jsx'
 import PlayerStatus from '../components/PlayerStatus.jsx'
 import ZoomCard from '../components/ZoomCard.jsx'
@@ -47,7 +50,7 @@ export default function Draft() {
   const [cardMap, setCardMap] = useState({})
   const [picking, setPicking] = useState(false)
   const [reconnecting, setReconnecting] = useState(false)
-  const [fetchErrors, setFetchErrors] = useState([])
+  const { loadCards, failures, retry, retrying } = useCardLoader(setCardMap)
   const [mobileTab, setMobileTab] = useState('pack')
 
   // Reconnection
@@ -80,15 +83,7 @@ export default function Draft() {
         if (state.phase === 'sealed') { navigate(`/room/${code}/sealed`); return }
 
         if (state.config.sets?.length) {
-          const errors = [], maps = {}
-          const apiCodes = [...new Set(state.config.sets.map(apiSetCode))]
-          await Promise.all(apiCodes.map(async s => {
-            try {
-              const cards = await fetchSet(s, state.config.lang || 'EN')
-              for (const c of cards) maps[c.reference] = c
-            } catch (e) { errors.push(`${s}: ${e.message}`) }
-          }))
-          if (errors.length) setFetchErrors(errors)
+          const maps = await loadCards(cardRefsIn(state), state.config.lang || 'EN')
           // Cube uniques aren't in set data — pull them (bundled snapshot, else API).
           const cube = COMMUNITY_CUBES.find(c => c.id === state.config.cubeId)
           const cc = state.config.customCube
@@ -104,7 +99,7 @@ export default function Draft() {
             const uCards = await fetchUniques(liveUniques, state.config.lang || 'EN')
             for (const c of uCards) maps[c.reference] = c
           }
-          setCardMap(maps)
+          setCardMap(prev => ({ ...prev, ...maps })) // merged: a quick Retry may have landed first
         }
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per room; me/needsRejoin aren't used in the body
@@ -344,11 +339,7 @@ export default function Draft() {
   return (
     <div className="min-h-screen flex flex-col pb-16 md:pb-0">
       {reconnecting && <div className="bg-yellow-600 text-yellow-100 text-center text-sm py-2">{t('draft.reconnecting')}</div>}
-      {fetchErrors.length > 0 && (
-        <div className="bg-red-900/50 border border-red-700 text-red-300 text-sm px-4 py-2">
-          {t('draft.failedToLoad', { errors: fetchErrors.join(', ') })}
-        </div>
-      )}
+      <CardLoadError failures={failures} onRetry={retry} retrying={retrying} />
 
       {/* Top bar */}
       <div className="bg-surface border-b border-line px-4 py-2 flex items-center gap-3 shrink-0">

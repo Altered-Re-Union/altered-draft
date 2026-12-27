@@ -225,7 +225,6 @@ export default {
     notParticipant: 'You are not a participant in this draft.',
     goHome: 'Go home',
     reconnecting: 'Reconnecting…',
-    failedToLoad: 'Failed to load: {{errors}}',
 
     heroDraft: 'Hero Draft',
     packOf: 'Pack {{n}}/{{total}}',
@@ -704,6 +703,14 @@ export default {
     pending: '{{name}}: revealing the unique…',
     failed: '{{name}}: the unique could not be drawn',
     retry: 'Retry',
+  },
+  cardLoadError: {
+    title: 'Some cards could not be loaded',
+    body: 'Your cards are safe. Try again, and if it keeps failing, send us a screenshot of this message.',
+    cardsOne: '{{n}} different card',
+    cardsMany: '{{n}} different cards',
+    retry: 'Retry',
+    retrying: 'Retrying…',
   },
   poolGrid: {
     deckOnly: 'Deck only',

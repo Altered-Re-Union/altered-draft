@@ -224,7 +224,6 @@ export default {
     notParticipant: 'Vous ne participez pas à ce draft.',
     goHome: 'Retour à l’accueil',
     reconnecting: 'Reconnexion…',
-    failedToLoad: 'Échec du chargement : {{errors}}',
 
     heroDraft: 'Draft de héros',
     packOf: 'Booster {{n}}/{{total}}',
@@ -697,6 +696,14 @@ export default {
     pending: '{{name}} : révélation de l’unique…',
     failed: '{{name}} : l’unique n’a pas pu être dessinée',
     retry: 'Réessayer',
+  },
+  cardLoadError: {
+    title: 'Certaines cartes n’ont pas pu être chargées',
+    body: 'Vos cartes ne sont pas perdues. Réessayez et, si le problème persiste, envoyez-nous une capture de ce message.',
+    cardsOne: '{{n}} carte différente',
+    cardsMany: '{{n}} cartes différentes',
+    retry: 'Réessayer',
+    retrying: 'Nouvel essai…',
   },
   poolGrid: {
     deckOnly: 'Deck uniquement',

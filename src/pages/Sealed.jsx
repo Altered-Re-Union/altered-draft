@@ -1,10 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { getRoom } from '../lib/roomStore.js'
-import { fetchSet, apiSetCode, SET_ABBREV, SET_FULL_NAMES, fetchUniques, isUniqueRef, needsCardApi, uniqueRefsIn } from '../lib/cardData.js'
+import { SET_ABBREV, SET_FULL_NAMES, fetchUniques, isUniqueRef, needsCardApi, uniqueRefsIn } from '../lib/cardData.js'
+import { useCardLoader } from '../lib/useCardLoader.js'
+import { cardRefsIn } from '../lib/cardLoader.js'
 import { COMMUNITY_CUBES } from '../lib/cubes.js'
 import { SET_ICONS, setCodeFromRef } from '../lib/assets.js'
 import { buildDecklist } from '../lib/exportFormat.js'
+import CardLoadError from '../components/CardLoadError.jsx'
 import ExportMenu from '../components/ExportMenu.jsx'
 import ReunionButton from '../components/ReunionButton.jsx'
 import ThemeToggle from '../components/ThemeToggle.jsx'
@@ -20,6 +23,7 @@ export default function Sealed() {
   const [roomState, setRoomState] = useState(null)
   const [me, setMe] = useState(null)
   const [cardMap, setCardMap] = useState({})
+  const { loadCards, failures, retry, retrying } = useCardLoader(setCardMap)
   const [packIndex, setPackIndex] = useState(0)
   const [tab, setTab] = useState('booster') // 'booster' | 'pool' | 'deck' | 'stats'
   const [statsScope, setStatsScope] = useState('pool') // 'pool' | 'deck'
@@ -37,12 +41,7 @@ export default function Sealed() {
       .then(async ({ data }) => {
         if (!data) { navigate('/'); return }
         setRoomState(data.state)
-        const apiCodes = [...new Set((data.state.config.sets ?? []).map(apiSetCode))]
-        const maps = {}
-        await Promise.all(apiCodes.map(async s => {
-          const cards = await fetchSet(s, data.state.config.lang || 'EN').catch(() => [])
-          for (const c of cards) maps[c.reference] = c
-        }))
+        const maps = await loadCards(cardRefsIn(data.state), data.state.config.lang || 'EN')
         // Cube uniques aren't in set data — pull them so the unique slot renders.
         const cube = COMMUNITY_CUBES.find(c => c.id === data.state.config.cubeId)
         const cc = data.state.config.customCube
@@ -60,10 +59,10 @@ export default function Sealed() {
           const uCards = await fetchUniques(liveUniques, data.state.config.lang || 'EN')
           for (const c of uCards) maps[c.reference] = c
         }
-        setCardMap(maps)
+        setCardMap(prev => ({ ...prev, ...maps })) // merged: a quick Retry may have landed first
         setLoading(false)
       })
-  }, [code, navigate])
+  }, [code, navigate, loadCards])
 
   useEffect(() => {
     if (!me) return
@@ -153,6 +152,8 @@ export default function Sealed() {
           <ThemeToggle />
         </div>
       </div>
+
+      <CardLoadError failures={failures} onRetry={retry} retrying={retrying} />
 
       {/* Tab bar */}
       <div className="bg-surface border-b border-line flex shrink-0">

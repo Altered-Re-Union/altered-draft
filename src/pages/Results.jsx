@@ -1,10 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { getRoom } from '../lib/roomStore.js'
-import { fetchSet, apiSetCode, fetchUniques, isUniqueRef, needsCardApi, uniqueRefsIn } from '../lib/cardData.js'
+import { fetchUniques, isUniqueRef, needsCardApi, uniqueRefsIn } from '../lib/cardData.js'
+import { useCardLoader } from '../lib/useCardLoader.js'
+import { cardRefsIn } from '../lib/cardLoader.js'
 import { buildDecklist } from '../lib/exportFormat.js'
 import { FACTIONS, FACTION_NAMES, FACTION_COLORS } from '../lib/cardData.js'
 import { FACTION_ICONS } from '../lib/assets.js'
+import CardLoadError from '../components/CardLoadError.jsx'
 import ExportMenu from '../components/ExportMenu.jsx'
 import ReunionButton from '../components/ReunionButton.jsx'
 import ThemeToggle from '../components/ThemeToggle.jsx'
@@ -22,6 +25,8 @@ export default function Results() {
   const [roomState, setRoomState] = useState(null)
   const [me, setMe] = useState(null)
   const [cardMap, setCardMap] = useState({})
+  const { loadCards, failures, retry, retrying } = useCardLoader(setCardMap)
+  const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState('picks') // 'picks' | 'deck' | 'stats' | 'players'
   const [statsScope, setStatsScope] = useState('all') // 'all' | 'deck'
   const [deck, setDeck] = useState({})
@@ -38,12 +43,7 @@ export default function Results() {
         if (!data) { navigate('/'); return }
         setRoomState(data.state)
         if (data.state.config.sets?.length) {
-          const apiCodes = [...new Set(data.state.config.sets.map(apiSetCode))]
-          const maps = {}
-          await Promise.all(apiCodes.map(async s => {
-            const cards = await fetchSet(s, data.state.config.lang || 'EN').catch(() => [])
-            for (const c of cards) maps[c.reference] = c
-          }))
+          const maps = await loadCards(cardRefsIn(data.state), data.state.config.lang || 'EN')
           const cube = COMMUNITY_CUBES.find(c => c.id === data.state.config.cubeId)
           const cc = data.state.config.customCube
           // Include the free-hero pool so promo/unique heroes seeded into the pool resolve.
@@ -60,10 +60,11 @@ export default function Results() {
             const uCards = await fetchUniques(liveUniques, data.state.config.lang || 'EN')
             for (const c of uCards) maps[c.reference] = c
           }
-          setCardMap(maps)
+          setCardMap(prev => ({ ...prev, ...maps })) // merged: a quick Retry may have landed first
         }
+        setLoading(false)
       })
-  }, [code, navigate])
+  }, [code, navigate, loadCards])
 
   useEffect(() => {
     if (!me) return
@@ -138,6 +139,8 @@ export default function Results() {
         </div>
       </div>
 
+      <CardLoadError failures={failures} onRetry={retry} retrying={retrying} />
+
       {/* Tabs */}
       <div className="bg-surface border-b border-line flex shrink-0">
         {[
@@ -159,7 +162,7 @@ export default function Results() {
       {/* ALL PICKS — shared PoolGrid with filter/sort/hover/+- */}
       {tab === 'picks' && (
         <PoolGrid refs={myPicks} cardMap={cardMap} deck={deck} poolCounts={poolCounts}
-          onAdd={addToDeck} onRemove={removeFromDeck} onDeckChange={saveDeck} />
+          onAdd={addToDeck} onRemove={removeFromDeck} onDeckChange={saveDeck} loading={loading} />
       )}
 
       {/* DECK TAB */}
@@ -176,7 +179,7 @@ export default function Results() {
           </div>
           {deckTotal === 0
             ? <div className="flex-1 flex items-center justify-center text-faint text-sm">{t('results.noDeckCardsYet')}</div>
-            : <div className="flex-1 overflow-hidden"><PoolGrid refs={deckRefs} cardMap={cardMap} deck={deck} poolCounts={poolCounts} onAdd={addToDeck} onRemove={removeFromDeck} onDeckChange={saveDeck} /></div>}
+            : <div className="flex-1 overflow-hidden"><PoolGrid refs={deckRefs} cardMap={cardMap} deck={deck} poolCounts={poolCounts} onAdd={addToDeck} onRemove={removeFromDeck} onDeckChange={saveDeck} loading={loading} /></div>}
         </div>
       )}
 

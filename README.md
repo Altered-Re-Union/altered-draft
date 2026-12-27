@@ -45,6 +45,7 @@ Per-room player identity and in-progress decks live in `localStorage` (so a refr
 
 - **Set card lists** → [`PolluxTroy0/Altered-TCG-Card-Database`](https://github.com/PolluxTroy0/Altered-TCG-Card-Database) (per-set JSON). Only the standard booster printing is kept; alt-art (`_A_`) / promo (`_P_`) reprints are canonicalised to it.
 - **Uniques, promos, alt-art, non-EN** → [`cards.alteredcore.org`](https://cards.alteredcore.org) by reference (`needsCardApi()` decides what `fetchSet` can't supply).
+- **Cards on display** (tournament pool, sealed, draft, results) → `loadDisplayCards` (`src/lib/cardLoader.js`): `cards.alteredcore.org` by reference first, the set files as a fallback, and a visible error with a Retry when both fail. Pack and pool generation stays on the set files.
 - **Card art images** → the community CDN, `https://cdn.alteredcore.org/cards/<lang>/<SET>/<REF>.webp`, built from the card reference by `cardImageUrl` — never from the `imagePath` field: Altered disabled public access to both its S3 buckets (`altered-prod-eu` and `altered-dev`), so every stored image path points at a dead host. Uniques aren't on the CDN and reuse the art of their base `_R1` printing. No Equinox infrastructure is needed anymore; `card-images-backup/` holds a local snapshot for the community cubes as a hedge.
 
 **Cubes** live in `src/lib/cubes.js` (`COMMUNITY_CUBES` + a `SPOTLIGHT`). Users can also paste a decklist or load decks from Re:Union; both resolve through the shared `resolveCubeRefs` so they behave like a built-in cube.
