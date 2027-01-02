@@ -1,7 +1,7 @@
 // Integration tests for the user-created tournaments feature (store + handlers) against
 // the REAL Postgres of docker-compose.test.yml. Pool generation is mocked (no network):
 // buildPool returns a tiny fixed pool, which is all the SQL paths need.
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import { query, getPool } from '../../src/lib/db.js'
 import {
   getOrCreateNormalPool, resetNormalPool, getOrCreatePreparationPool,
@@ -923,6 +923,108 @@ describe('PR #20 review fixes', () => {
       vi.unstubAllGlobals()
       vi.mocked(verifySub).mockResolvedValue(null)
     }
+  })
+
+  describe('BGA deck list: saving the random deck', () => {
+    const LIST = { tournamentId: '737301', tournamentName: 'BGA cup', gameId: 'g1' }
+    const answer = (status, body = {}) => ({ ok: status < 400, status, json: async () => body })
+    let sent
+
+    /** decks-api stub: `respond(method)` answers, every call is kept in `sent`. */
+    function decksApi(respond) {
+      sent = []
+      vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+        const method = init.method ?? 'GET'
+        sent.push({ method, headers: init.headers })
+        return respond(method, init)
+      }))
+    }
+
+    beforeEach(() => vi.mocked(verifySub).mockResolvedValue('hugo'))
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.mocked(verifySub).mockResolvedValue(null)
+    })
+
+    it('creates the deck, then saves it again, with the player token alone', async () => {
+      decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-hugo' }) : answer(200)))
+      const res = await call(bgaDecklist, { query: LIST })
+      expect(res.body['hydra:member'][0].id).toBe('deck-hugo')
+      expect(sent.map(c => c.method)).toEqual(['POST', 'PATCH'])
+      for (const { headers } of sent) {
+        expect(headers).toMatchObject({ Authorization: 'Bearer t' })
+        expect(headers).not.toHaveProperty('X-Api-Key')
+      }
+    })
+
+    it('answers 502, not an empty list, when the deck cannot be saved; the next call recovers', async () => {
+      decksApi(() => answer(403))
+      const failed = await call(bgaDecklist, { query: LIST })
+      expect(failed.statusCode).toBe(502)
+      expect(failed.body).toEqual({ error: 'random_deck_failed' })
+
+      decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-hugo' }) : answer(200)))
+      const retried = await call(bgaDecklist, { query: LIST })
+      expect(retried.statusCode).toBe(200)
+      expect(retried.body['hydra:totalItems']).toBe(1)
+      expect((await query("SELECT count(*)::int AS n FROM sealed_pools WHERE sub = 'hugo'")).rows[0].n).toBe(1)
+    })
+
+    it('never serves the id of a deck that is gone and could not be replaced', async () => {
+      decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-gone' }) : answer(200)))
+      await call(bgaDecklist, { query: LIST })
+      decksApi(method => answer(method === 'GET' ? 404 : 403))
+      const res = await call(bgaDecklist, { query: LIST })
+      expect(sent.map(c => c.method)).toEqual(['GET', 'POST'])
+      expect(res.statusCode).toBe(502)
+    })
+
+    it('two first calls at once both answer the deck the pool ends up linked to', async () => {
+      decksApi(() => answer(503))
+      await call(bgaDecklist, { query: LIST }) // only binds the pool
+      let n = 0
+      let release
+      const bothPosted = new Promise(resolve => { release = resolve })
+      decksApi(async method => {
+        if (method !== 'POST') return answer(200)
+        const id = `deck-${++n}`
+        if (n === 2) release()
+        await bothPosted
+        return answer(201, { id })
+      })
+      const answers = await Promise.all([call(bgaDecklist, { query: LIST }), call(bgaDecklist, { query: LIST })])
+      const linked = (await query("SELECT deck_id FROM sealed_pools WHERE sub = 'hugo'")).rows[0].deck_id
+      expect(answers.map(a => a.body['hydra:member'][0].id)).toEqual([linked, linked])
+    })
+
+    it('does not replace a deck the player saves while the random one is being created', async () => {
+      decksApi(async method => {
+        if (method !== 'POST') return answer(200)
+        await query("UPDATE sealed_pools SET deck_id = 'deck-mine', deck_name = 'BGA cup', deck_card_quantity = 30 WHERE sub = 'hugo'")
+        return answer(201, { id: 'deck-random' })
+      })
+      const res = await call(bgaDecklist, { query: LIST })
+      expect(res.body['hydra:member'][0].id).toBe('deck-mine')
+      expect((await query("SELECT deck_id FROM sealed_pools WHERE sub = 'hugo'")).rows[0].deck_id).toBe('deck-mine')
+    })
+
+    it('simultaneous first calls never fail on the pool binding', async () => {
+      decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-hugo' }) : answer(200)))
+      for (let i = 0; i < 10; i++) {
+        const q = { ...LIST, tournamentId: `7374${i}` }
+        const answers = await Promise.all([1, 2, 3].map(() => call(bgaDecklist, { query: q })))
+        expect(answers.map(a => a.statusCode)).toEqual([200, 200, 200])
+      }
+    })
+
+    it('keeps serving the known deck while decks-api is down', async () => {
+      decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-hugo' }) : answer(200)))
+      await call(bgaDecklist, { query: LIST })
+      decksApi(() => answer(503))
+      const res = await call(bgaDecklist, { query: LIST })
+      expect(res.statusCode).toBe(200)
+      expect(res.body['hydra:member'][0].id).toBe('deck-hugo')
+    })
   })
 
   it('sealed-pools-schema.sql replays twice on a populated database without touching the data', async () => {

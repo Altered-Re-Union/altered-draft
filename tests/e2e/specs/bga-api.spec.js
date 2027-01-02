@@ -27,6 +27,16 @@ test('the first BGA call of an account creates its pool, named after the declara
   expect(names(decklist)).toEqual([`Random ${AUTUMN}`])
 })
 
+test('BGA\'s token, without write-deck, still gets a playable random deck', { tag: ['@g-create'] }, async ({ seed, fakes }) => {
+  const decklist = await seed.bgaDecklist('carol', { tournamentId: '610001', tournamentName: 'X - Stage 1', gameId: 'g1' })
+  const deck = (await fakes.decks('carol')).find(d => d.id === decklist['hydra:member'][0].id)
+  expect(deck).toMatchObject({ name: `Random ${AUTUMN}`, format: 'sealed' })
+  expect(deck.deckCards.reduce((n, c) => n + c.quantity, 0)).toBe(decklist['hydra:member'][0].cardQuantity)
+  // Created, then saved again once linked to the pool (what makes DeckApi validate it).
+  const writes = (await fakes.requests()).filter(r => r.method !== 'GET').map(r => `${r.method} ${r.path}`)
+  expect(writes).toEqual(['POST /api/decks', `PATCH /api/decks/${deck.id}`])
+})
+
 test('the organizer panel counts the pool created by BGA', { tag: ['@g-panel'] }, async ({ api, openAs }) => {
   expect((await api('alice').get(`/api/tournaments/${autumn.id}`)).body.poolsByOrigin).toEqual({ page: 0, legacy: 0, bga: 1 })
   const page = await openAs('alice')

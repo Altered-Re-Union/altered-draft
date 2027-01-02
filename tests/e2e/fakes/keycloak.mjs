@@ -8,6 +8,10 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 const SIGNING_KEY = 'e2e-fake-keycloak'
 const ACCESS_TTL = 300
 const REFRESH_TTL = 1800
+// What each client's tokens carry in prod: ours asks for the deck scopes (src/lib/reunion.js), BGA's has its own
+// scope instead of write-deck.
+const APP_SCOPE = 'openid profile read-decks write-deck'
+const BGA_SCOPE = 'openid profile email read-decks read-collection board-game-arena-specific'
 
 export const b64url = input => Buffer.from(input).toString('base64url')
 
@@ -28,25 +32,25 @@ function escapeHtml(s) {
 
 export function createKeycloak({ issuer, clientId, clientSecret, personas, password }) {
   const codes = new Map()         // code → { user, redirectUri, challenge }
-  const accessTokens = new Map()  // token → { user, sid }
+  const accessTokens = new Map()  // token → { user, sid, scope }
   const refreshTokens = new Map() // token → { user, sid }
   const sessions = new Map()      // sid → user
 
-  function issueTokens(user, sid = randomUUID()) {
+  function issueTokens(user, sid = randomUUID(), scope = APP_SCOPE) {
     const persona = personas[user]
     const iat = Math.floor(Date.now() / 1000)
     const access = signJwt({
       iss: issuer, sub: persona.sub, sid, typ: 'Bearer', azp: clientId, jti: randomUUID(),
       preferred_username: persona.username, pseudo: persona.name, name: persona.name, email: persona.email,
-      realm_access: { roles: persona.roles }, scope: 'openid profile', iat, exp: iat + ACCESS_TTL,
+      realm_access: { roles: persona.roles }, scope, iat, exp: iat + ACCESS_TTL,
     })
     const refresh = signJwt({ iss: issuer, sub: persona.sub, sid, typ: 'Refresh', jti: randomUUID(), iat, exp: iat + REFRESH_TTL })
     sessions.set(sid, user)
-    accessTokens.set(access, { user, sid })
+    accessTokens.set(access, { user, sid, scope })
     refreshTokens.set(refresh, { user, sid })
     return {
       access_token: access, expires_in: ACCESS_TTL, refresh_token: refresh, refresh_expires_in: REFRESH_TTL,
-      id_token: access, token_type: 'Bearer', scope: 'openid profile', session_state: sid,
+      id_token: access, token_type: 'Bearer', scope, session_state: sid,
     }
   }
 
@@ -57,6 +61,10 @@ export function createKeycloak({ issuer, clientId, clientSecret, personas, passw
   function lookupAccess(token) {
     const entry = alive(accessTokens.get(token))
     return entry ? personas[entry.user] : null
+  }
+
+  function scopesOf(token) {
+    return alive(accessTokens.get(token))?.scope.split(' ') ?? []
   }
 
   function revoke(user) {
@@ -72,6 +80,11 @@ export function createKeycloak({ issuer, clientId, clientSecret, personas, passw
 
   function mintSession(user) {
     return { refresh_token: issueTokens(user).refresh_token }
+  }
+
+  // The token BGA holds for a player who linked their account, forwarded by altered-bga-api.
+  function mintBgaToken(user) {
+    return { access_token: issueTokens(user, randomUUID(), BGA_SCOPE).access_token }
   }
 
   const router = express.Router()
@@ -148,5 +161,5 @@ export function createKeycloak({ issuer, clientId, clientSecret, personas, passw
     })
   })
 
-  return { router, mintSession, revoke, reset, lookupAccess }
+  return { router, mintSession, mintBgaToken, revoke, reset, lookupAccess, scopesOf }
 }

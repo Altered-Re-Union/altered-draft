@@ -59,7 +59,11 @@ export default async function handler(req, res) {
   try {
     pool = await ensureDeck(sub, pool, bearerToken(req))
   } catch (e) {
-    console.log(`tournament-bga-decklist: ensureDeck failed for pool ${pool.id}: ${e?.message}`)
+    // Not an empty list: BGA would tell the player they have no deck, and nobody would see the
+    // failure (every random deck was refused from 2026-12-14 to 27 behind a 200). altered-bga-api
+    // retries a 502 once.
+    console.error(`tournament-bga-decklist: ensureDeck failed for pool ${pool.id}: ${e?.message}`)
+    return res.status(502).json({ error: 'random_deck_failed' })
   }
 
   const member = pool.deck_id

@@ -3,13 +3,15 @@
 import { tokenFor } from './auth.js'
 import { isoDaysFromNow } from './dates.js'
 import { APP_URL } from './env.js'
+import { fakesBgaToken } from './fakes-client.js'
 
 // `bucket` (the test's guard bucket) collects the >= 500 answers, as the browser guard does.
-export function apiAs(request, who, bucket = null) {
+// `mintToken` picks whose client the token comes from: ours by default, BGA's for the BGA path.
+export function apiAs(request, who, bucket = null, mintToken = tokenFor) {
   let token = null
   async function call(method, path, body) {
     const headers = {}
-    if (who) headers.Authorization = `Bearer ${token ??= await tokenFor(who)}`
+    if (who) headers.Authorization = `Bearer ${token ??= await mintToken(who)}`
     const res = await request.fetch(`${APP_URL}${path}`, { method, headers, data: body })
     if (bucket && res.status() >= 500) bucket.serverErrors.push(`${res.status()} ${method} ${APP_URL}${path} (api helper)`)
     const text = await res.text()
@@ -100,7 +102,7 @@ export function makeSeed(request, bucket = null) {
     },
     async bgaDecklist(who, { tournamentId, tournamentName, gameId }) {
       const qs = new URLSearchParams({ tournamentId, tournamentName, gameId })
-      return expectStatus(await apiAs(request, who, bucket).get(`/api/tournament-bga-decklist?${qs}`), 200, 'seed BGA decklist')
+      return expectStatus(await apiAs(request, who, bucket, fakesBgaToken).get(`/api/tournament-bga-decklist?${qs}`), 200, 'seed BGA decklist')
     },
   }
 }

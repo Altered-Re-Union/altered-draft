@@ -339,9 +339,9 @@ sequenceDiagram
   AD->>DA: ensureDeck: GET /api/decks/{deck_id} (reconcile format / isDraft / name)
   alt no deck, or deck gone (404)
     AD->>AD: loadPool + buildRandomDeck
-    AD->>DA: POST /api/decks { name: "Random …", isDraft: true }
-    AD->>DB: updateDeckSummary(pool, deckId)
-    AD->>DA: PATCH { isDraft: false }
+    AD->>DA: POST /api/decks { name: "Random …" }
+    AD->>DB: linkMintedDeck(pool, deckId), unless the pool got a deck meanwhile
+    AD->>DA: PATCH { name }
   end
   AD-->>GW: hydra collection with the one deck summary
   GW-->>BGA: same body, byte for byte
@@ -612,12 +612,12 @@ call):
 - Re-derives from the live card list: `format` forced to `sealed`, `isDraft` forced to
   `false`, name rebuilt from the pool (`Invalid ` prefix when invalid). Any drift is PATCHed to decks-api and the summary refreshed.
 - If there is no deck (or it is empty/gone): `buildRandomDeck` from the pool (`loadPool`),
-  `POST` as **`isDraft: true` first**, link it to the pool (`updateDeckSummary`), then
-  `PATCH { isDraft: false }`. The two-step was required by altered-core-decks-api: it
-  validated non-draft decks by calling back `/api/tournament-pool-by-deck` and cached a
-  failure for 30 s per deck id, so validating before the link existed poisoned the cache.
-  DeckApi validates drafts too but does not cache a 404 (no pool linked yet), so the same
-  sequence works with both.
+  `POST`, link it to the pool (`linkMintedDeck`), then `PATCH { name }`: the decks API checks the
+  pool by calling back `/api/tournament-pool-by-deck`, so the deck only validates once linked
+  (DeckApi does not cache "no pool linked"). `isDraft` is not sent, DeckApi owns it. The link is
+  only written if the pool's deck has not changed since it was read: when two BGA calls overlap,
+  or the player saves their own deck meanwhile, the first linked deck is kept and answered, and
+  the extra random deck stays unused in the player's decks.
 
 **Naming** (fixed literals, do not translate the prefixes):
 
@@ -928,7 +928,10 @@ Handlers read query params from `req.query` or the URL (both Vercel and Express)
 }
 ```
 
-Zero or one member. Empty only when a deck could not be minted at all (e.g. decks-api down).
+Zero or one member. Empty only when the pool itself has no cards. When a deck is needed and cannot
+be saved, the answer is `502 { "error": "random_deck_failed" }` (altered-bga-api retries it once),
+never an empty list nor the id of a deleted deck. BGA shows the same "No Sealed deck found" screen
+either way, but the failure is visible in altered-bga-api's request logs.
 
 ### 9.2 BGA → altered-bga-api
 
@@ -999,13 +1002,15 @@ connection errors / 502 / 503 / 504 / Cloudflare 520–524 (`Upstream:Retries`, 
 ### 9.5 altered-draft → decks-api
 
 Server-side (`api/_lib/tournamentPool.js`, `api/tournament-normal-pool.js`), always with the
-**player's** bearer token (never a service account):
+**player's** bearer token (never a service account). BGA's tokens have no
+`write-deck`: on `POST` / `PATCH` of **sealed** decks only, DeckApi accepts their own scope,
+`board-game-arena-specific`, in its place:
 
 | Call | When |
 | --- | --- |
 | `GET /api/decks/{id}` | `ensureDeck` existence + reconciliation check. |
-| `PATCH /api/decks/{id}` (`Content-Type: application/merge-patch+json`) | Reconcile `format` / `isDraft` / `name`; flip the minted deck off draft. |
-| `POST /api/decks` `{ name, format: "sealed", isDraft: true, isPublic: false, deckCards: [{ cardReference, quantity }] }` | Mint a random deck. |
+| `PATCH /api/decks/{id}` (`Content-Type: application/merge-patch+json`) | Reconcile `format` / `name`; re-validate the minted deck once linked. |
+| `POST /api/decks` `{ name, format: "sealed", isPublic: false, deckCards: [{ cardReference, quantity }] }` | Mint a random deck. |
 | `DELETE /api/decks/{id}` | On normal-pool reset (best-effort). |
 
 Frontend, through the same-origin proxies `api/decks/index.js` (GET list, POST create) and
@@ -1249,6 +1254,7 @@ would need binding an already-completed `draft_rooms` result to a tournament id 
 | 2026-10-18 | **Lot 1 review fixes** (PR #20): detach releases the pools a declaration adopted (`adopted_at`) instead of deleting them; pool creation guarded against a concurrent config edit or detach (409, never a stale config or a 500); one deck save at a time on the pool page (no duplicate decks); "Reconnect, input kept" on the form; indexes on `tournament_ref` and the legacy BGA id; `scripts/` in the image for the container freeze; golden test of the legacy regeneration. |
 | 2026-11-02 | **Hub tidy-up** (§14.8): "My pools" folds the pools of ended / cancelled tournaments; a player can hide a BGA tournament (an organizer forgot to close it, an old legacy event) from "Ongoing" or "My pools", one hide per BGA id for the whole hub (`hidden_tournaments`), dropped when a new tournament is declared on that id. Home's "Tournaments" opens the hub without login; an ended tournament's pool reads "See my deck". |
 | 2026-11-04 | **Versioned ban list** (PR #30): exact suspended printings (`v2`, altered.re's list) instead of whole cards; each tournament keeps the version stamped in `config.banlist` at creation (absent = `v1`), so a tournament already dealing pools keeps its rules; `replace-banned-cards.mjs` follows each tournament's version. |
+| 2026-12-27 | **Random deck on BGA fixed**: since the switch to DeckApi (2026-12-14), which enforces the deck scopes, BGA's token, without `write-deck`, could no longer save it (403) and players got "No Sealed deck found". DeckApi now accepts BGA's own scope on sealed decks (§9.5); a failed save is now a 502. |
 
 Decisions worth knowing: pools are stored (the upstream set file's order must not change a
 running pool); decks-api stays a thin consumer (no binding state of its own);

@@ -3,7 +3,7 @@
 import { buildPool } from '../../src/lib/poolBuilder.js'
 import { configFromLegacyFormat } from '../../src/lib/tournamentConfig.js'
 import { fetchSet, fetchUniques, isUniqueRef, SETS } from '../../src/lib/cardData.js'
-import { updateDeckSummary } from '../../src/lib/poolStore.js'
+import { getPoolById, linkMintedDeck, updateDeckSummary } from '../../src/lib/poolStore.js'
 import { buildRandomDeck } from '../../src/lib/randomDeck.js'
 import { setCodeFromRef } from '../../src/lib/assets.js'
 import { endpoints } from '../../src/lib/endpoints.js'
@@ -100,6 +100,8 @@ function isSealedValid(refs, cardMap) {
   return refs.length >= 30 && factions.size <= 3 && heroCount <= 1
 }
 
+// Writes use the player's token alone. The one BGA forwards (the deck-list call) has no `write-deck`:
+// DeckApi accepts its `board-game-arena-specific` scope instead, on POST / PATCH of sealed decks only.
 async function patchDeck(deckId, bearerToken, body) {
   const res = await fetch(`${DECKS_API}/${encodeURIComponent(deckId)}`, {
     method: 'PATCH',
@@ -187,6 +189,7 @@ async function deckStillExists(poolRow, bearerToken) {
  * the app's own deckbuilder overwrites the name (dropping the prefix) the next time it
  * syncs via decks-api, since that sync always recomputes the name from scratch.
  * @returns {Promise<object>} the pool row, updated if a deck was minted (unchanged otherwise)
+ * @throws when a deck is needed and could not be saved: `poolRow` then has no deck, or a dead one
  */
 export async function ensureDeck(sub, poolRow, bearerToken) {
   if (poolRow.deck_id && poolRow.deck_card_quantity) {
@@ -213,7 +216,7 @@ export async function ensureDeck(sub, poolRow, bearerToken) {
   // Create, link, then save once more (works with both decks APIs). The decks API validates
   // pool membership by calling BACK into altered-draft's own /api/tournament-pool-by-deck —
   // for a brand-new deck id, that link doesn't exist on our side yet (we only write it
-  // below, via updateDeckSummary), so the first validation fails. The save after the link
+  // below, via linkMintedDeck), so the first validation fails. The save after the link
   // re-validates with the link in place (DeckApi does not cache "no pool linked"). isDraft
   // is not sent: DeckApi owns it (sealed decks are always archived there).
   const res = await fetch(DECKS_API, {
@@ -224,13 +227,21 @@ export async function ensureDeck(sub, poolRow, bearerToken) {
   if (!res.ok) throw new Error(`Could not save the random deck (HTTP ${res.status}).`)
   const created = await res.json()
 
-  const updated = await updateDeckSummary(poolRow.id, {
+  const updated = await linkMintedDeck(poolRow.id, poolRow.deck_id, {
     deckId: created.id,
     name,
     heroRef,
     faction,
     cardQuantity: refs.length,
   })
+  if (!updated) {
+    // The pool got a deck meanwhile: that one is played, ours stays unused in the player's decks
+    // (deleting needs write-deck, which BGA's token does not have).
+    const current = await getPoolById(sub, poolRow.id)
+    if (!current?.deck_id) throw new Error(`Pool ${poolRow.id} changed while its random deck was created.`)
+    console.log(`ensureDeck: pool ${poolRow.id} already got deck ${current.deck_id}, random deck ${created.id} left unused`)
+    return current
+  }
 
   // Now that the pool<->deck link exists on our side, save it again: the decks API
   // re-validates on this PATCH, and this time the pool-membership lookup succeeds.
