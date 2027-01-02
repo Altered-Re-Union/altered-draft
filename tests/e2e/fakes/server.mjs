@@ -5,7 +5,7 @@ import express from 'express'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CLIENT_ID, CLIENT_SECRET, DECKS_API_KEY, KEYCLOAK_ISSUER, ROOT_DIR } from '../support/env.js'
+import { CLIENT_ID, CLIENT_SECRET, KEYCLOAK_ISSUER, ROOT_DIR } from '../support/env.js'
 import { PASSWORD, PERSONAS } from '../support/personas.js'
 import { createCardsApi } from './cards.mjs'
 import { createDecksApi } from './decks.mjs'
@@ -25,7 +25,6 @@ export function createFakeServer() {
   const decks = createDecksApi({
     authenticate: req => keycloak.lookupAccess(bearer(req)),
     scopesOf: req => keycloak.scopesOf(bearer(req)),
-    serviceKey: DECKS_API_KEY,
   })
   const cards = createCardsApi()
   const app = express()

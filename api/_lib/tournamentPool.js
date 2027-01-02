@@ -100,24 +100,14 @@ function isSealedValid(refs, cardMap) {
   return refs.length >= 30 && factions.size <= 3 && heroCount <= 1
 }
 
-// DeckApi wants the `write-deck` scope on writes, and the token BGA forwards (the deck-list call)
-// only has `read-decks`. DeckApi accepts this key (its ApiKeys:AlteredDraft) in place of the
-// scope, on sealed decks only; the player's token still says whose deck it is. Server-side only:
-// never add it to endpoints.js, whose config is partly served to the browser.
-function decksApiWriteHeaders(bearerToken, contentType) {
-  const key = (process.env.DECKS_API_KEY || '').trim()
-  return {
-    Authorization: `Bearer ${bearerToken}`, Accept: 'application/json', 'Content-Type': contentType,
-    ...(key ? { 'X-Api-Key': key } : {}),
-  }
-}
-
+// Writes use the player's token alone. The one BGA forwards (the deck-list call) has no `write-deck`:
+// DeckApi accepts its `board-game-arena-specific` scope instead, on POST / PATCH of sealed decks only.
 async function patchDeck(deckId, bearerToken, body) {
   const res = await fetch(`${DECKS_API}/${encodeURIComponent(deckId)}`, {
     method: 'PATCH',
     // decks-api's api_platform.yaml restricts PATCH to application/merge-patch+json
     // (patch_formats) — application/json here gets rejected outright.
-    headers: decksApiWriteHeaders(bearerToken, 'application/merge-patch+json'),
+    headers: { Authorization: `Bearer ${bearerToken}`, Accept: 'application/json', 'Content-Type': 'application/merge-patch+json' },
     body: JSON.stringify(body),
   })
   if (!res.ok) throw new Error(`Could not update deck ${deckId} (HTTP ${res.status}).`)
@@ -231,7 +221,7 @@ export async function ensureDeck(sub, poolRow, bearerToken) {
   // is not sent: DeckApi owns it (sealed decks are always archived there).
   const res = await fetch(DECKS_API, {
     method: 'POST',
-    headers: decksApiWriteHeaders(bearerToken, 'application/json'),
+    headers: { Authorization: `Bearer ${bearerToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, format: 'sealed', isPublic: false, deckCards: toDeckCards(refs) }),
   })
   if (!res.ok) throw new Error(`Could not save the random deck (HTTP ${res.status}).`)

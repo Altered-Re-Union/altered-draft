@@ -8,9 +8,10 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 const SIGNING_KEY = 'e2e-fake-keycloak'
 const ACCESS_TTL = 300
 const REFRESH_TTL = 1800
-// What each client's tokens carry in prod: ours asks for the deck scopes (src/lib/reunion.js), BGA's only reads.
+// What each client's tokens carry in prod: ours asks for the deck scopes (src/lib/reunion.js), BGA's has its own
+// scope instead of write-deck.
 const APP_SCOPE = 'openid profile read-decks write-deck'
-const BGA_SCOPE = 'openid profile email read-decks read-collection'
+const BGA_SCOPE = 'openid profile email read-decks read-collection board-game-arena-specific'
 
 export const b64url = input => Buffer.from(input).toString('base64url')
 

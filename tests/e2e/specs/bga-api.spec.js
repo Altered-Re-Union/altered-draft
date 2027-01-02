@@ -27,7 +27,7 @@ test('the first BGA call of an account creates its pool, named after the declara
   expect(names(decklist)).toEqual([`Random ${AUTUMN}`])
 })
 
-test('BGA\'s read-only token still gets a playable random deck', { tag: ['@g-create'] }, async ({ seed, fakes }) => {
+test('BGA\'s token, without write-deck, still gets a playable random deck', { tag: ['@g-create'] }, async ({ seed, fakes }) => {
   const decklist = await seed.bgaDecklist('carol', { tournamentId: '610001', tournamentName: 'X - Stage 1', gameId: 'g1' })
   const deck = (await fakes.decks('carol')).find(d => d.id === decklist['hydra:member'][0].id)
   expect(deck).toMatchObject({ name: `Random ${AUTUMN}`, format: 'sealed' })

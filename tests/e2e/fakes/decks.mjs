@@ -1,14 +1,14 @@
 // Fake Re:Union decks-api: in-memory decks owned by the token's `sub`, the hydra list shape
 // and the merge-patch PATCH contract of the real one (application/json PATCH → 415, which
-// the app's server code relies on). Writes need `write-deck`, or our service key on a sealed
-// deck, as on DeckApi. Never calls back into altered-draft and never rejects
+// the app's server code relies on). Writes need `write-deck`, or BGA's own scope on a
+// sealed deck, as on DeckApi. Never calls back into altered-draft and never rejects
 // a deck — sealed-deck validation is the integration suite's job.
 import express from 'express'
 import { randomUUID } from 'node:crypto'
 
 const PATCHABLE = ['name', 'isDraft', 'isPublic', 'format', 'deckCards']
 
-export function createDecksApi({ authenticate, scopesOf, serviceKey }) {
+export function createDecksApi({ authenticate, scopesOf }) {
   let decks = new Map() // id → { owner, deck }
   let requests = []
 
@@ -27,9 +27,9 @@ export function createDecksApi({ authenticate, scopesOf, serviceKey }) {
     return entry && entry.owner === req.persona.sub ? entry : null
   }
 
-  // DeckApi's rule (ApiKeys:AlteredDraft): the key replaces the scope on POST / PATCH of a sealed deck only.
+  // DeckApi's rule: BGA's own scope replaces `write-deck` on POST / PATCH of a sealed deck only.
   const mayWrite = (req, format) => scopesOf(req).includes('write-deck')
-    || (req.method !== 'DELETE' && format === 'sealed' && req.headers['x-api-key'] === serviceKey)
+    || (req.method !== 'DELETE' && format === 'sealed' && scopesOf(req).includes('board-game-arena-specific'))
   const forbidden = res => res.status(403).json({ title: 'An error occurred', detail: 'Access Denied.', status: 403 })
 
   router.get('/api/decks', (req, res) => {

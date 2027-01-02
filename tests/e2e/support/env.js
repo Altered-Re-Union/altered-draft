@@ -17,7 +17,6 @@ export const FAKES_URL = `http://localhost:${FAKES_PORT}`
 export const KEYCLOAK_ISSUER = `${FAKES_URL}/realms/players`
 export const CLIENT_ID = 'altered-draft'
 export const CLIENT_SECRET = 'e2e-altered-draft-secret'
-export const DECKS_API_KEY = 'e2e-decks-api-key'
 export const DATABASE_URL = `postgres://altered_draft_e2e:altered_draft_e2e@localhost:${DB_PORT}/altered_draft_e2e`
 
 export const APP_ENV = {
@@ -28,7 +27,6 @@ export const APP_ENV = {
   KEYCLOAK_CLIENT_ID: CLIENT_ID,
   KEYCLOAK_CLIENT_SECRET: CLIENT_SECRET,
   DECKS_API_URL: `${FAKES_URL}/decks`,
-  DECKS_API_KEY,
   CARDS_API_URL: `${FAKES_URL}/cards`,
   CDN_URL: `${FAKES_URL}/cdn`,
   CARD_DB_URL: `${FAKES_URL}/carddb`,

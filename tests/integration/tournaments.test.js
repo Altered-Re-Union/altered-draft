@@ -943,25 +943,18 @@ describe('PR #20 review fixes', () => {
     beforeEach(() => vi.mocked(verifySub).mockResolvedValue('hugo'))
     afterEach(() => {
       vi.unstubAllGlobals()
-      vi.unstubAllEnvs()
       vi.mocked(verifySub).mockResolvedValue(null)
     })
 
-    it('sends our service key next to the player token on the writes', async () => {
-      vi.stubEnv('DECKS_API_KEY', 'svc-key')
+    it('creates the deck, then saves it again, with the player token alone', async () => {
       decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-hugo' }) : answer(200)))
       const res = await call(bgaDecklist, { query: LIST })
       expect(res.body['hydra:member'][0].id).toBe('deck-hugo')
       expect(sent.map(c => c.method)).toEqual(['POST', 'PATCH'])
-      for (const { headers } of sent) expect(headers).toMatchObject({ Authorization: 'Bearer t', 'X-Api-Key': 'svc-key' })
-    })
-
-    it('sends no key when none is configured', async () => {
-      vi.stubEnv('DECKS_API_KEY', '')
-      decksApi(method => (method === 'POST' ? answer(201, { id: 'deck-hugo' }) : answer(200)))
-      await call(bgaDecklist, { query: LIST })
-      expect(sent).toHaveLength(2)
-      for (const { headers } of sent) expect(headers).not.toHaveProperty('X-Api-Key')
+      for (const { headers } of sent) {
+        expect(headers).toMatchObject({ Authorization: 'Bearer t' })
+        expect(headers).not.toHaveProperty('X-Api-Key')
+      }
     })
 
     it('answers 502, not an empty list, when the deck cannot be saved; the next call recovers', async () => {
